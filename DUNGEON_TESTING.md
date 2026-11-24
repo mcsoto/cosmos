@@ -1,7 +1,7 @@
 # Dungeon - a Space tile crawler
 
 `xpce/dungeon.co` is a turn-based dungeon crawler written against the Space
-library (`require('space2', sp)`) and the Cosmos language.
+library (`require('space', sp)`) and the Cosmos language.
 
 ```
 cosmos -l xpce/dungeon.co --xpce

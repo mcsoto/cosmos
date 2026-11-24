@@ -21,6 +21,8 @@ Per your instruction, the vocabulary is XPCE-native — `shift`, `ctrl`, `alt`, 
 - Your `xpce/test.co` runs clean — only `resize` events, no phantom key presses, empty stderr.
 - `libs/space.co`, `libs/space_xpce.co`, `xpce/input.co`, `xpce/test.co` all compile; `.pl`/`.cif` regenerated. `compiler/` untouched.
 
+> Later: `libs/space_xpce.co` and `libs/space2.co` were folded into `libs/space.co`, which is now the only Cosmos-side Space library. `sp.init` became optional — `sp.start` opens the window itself.
+
 ## Docs
 
 `XPCE_SIMPLE_LIBRARY.md` §5 gained the modifier table, the `rgb()`/`rgba()` colour forms, the expanded `sp.event` table (`clear`/`clearType`/`has`/`count`/`size`), the event field table with `dx`/`dy`, and a rewritten callbacks section covering both the named callbacks and the `on` table. `docs/space-api.md` gained an `## Events` section (it had none), the `rgb()` colour forms, the modifier names, and the callback registration/state-threading semantics.

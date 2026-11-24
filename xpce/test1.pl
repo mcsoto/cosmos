@@ -6,7 +6,7 @@
 'test1::$impl_keypressed'(A,B,C):-print("-key"),print(A),if_(A="left",(new(D),set_(D,"dir","left",E),cosmos_get(B,"x",F),set_(E,"x",F,G),'test1::update'(B,G,C)),(new(H),set_(H,"dir","right",I),cosmos_get(B,"x",J),set_(I,"x",J,K),'test1::update'(B,K,C))).
 'test1::$impl_mousepressed'(A,B,C):-print("-").
 'test1::$impl_draw'(A,B):-(cosmos_get(B,"graphics",C),D=C),cosmos_method(D,"clear",["#1b1b2f"]),cosmos_method(D,"setColor",["#3050ff"]),cosmos_get(A,"x",E),cosmos_method(D,"rectangle",["fill",E,100.0,80.0,50.0]).
-test1([]):-cosmos_require("space2",A),cosmos_require("logic",B),cosmos_method(A,"init",[640.0,480.0]),new(C),set_(C,"update",clos(upvals([]),'test1::$value_update'),D),set_(D,"draw",clos(upvals([A]),'test1::$value_draw'),E),set_(E,"keypressed",clos(upvals([]),'test1::$value_keypressed'),F),set_(F,"mouseup",clos(upvals([]),'test1::$value_mouseup'),G),new(H),set_(H,"x",100.0,I),set_(I,"y",0.0,J),set_(J,"dir","right",K),cosmos_method(A,"start",[16.0,G,K]).
+test1([]):-cosmos_require("space",A),cosmos_require("logic",B),cosmos_method(A,"init",[640.0,480.0]),new(C),set_(C,"update",clos(upvals([]),'test1::$value_update'),D),set_(D,"draw",clos(upvals([A]),'test1::$value_draw'),E),set_(E,"keypressed",clos(upvals([]),'test1::$value_keypressed'),F),set_(F,"mouseup",clos(upvals([]),'test1::$value_mouseup'),G),new(H),set_(H,"x",100.0,I),set_(I,"y",0.0,J),set_(J,"dir","right",K),cosmos_method(A,"start",[16.0,G,K]).
 'test1::move'(A,B,C):-cosmos_callable("function","move",'test1::$impl_move'(A,B,C)).
 'test1::$value_move'(A,B,C,upvals([])):-'test1::move'(A,B,C).
 'test1::move2'(A,B,C):-cosmos_callable("function","move2",'test1::$impl_move2'(A,B,C)).

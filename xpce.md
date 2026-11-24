@@ -5,8 +5,7 @@ Done. The basic XPCE canvas library works end to end — both demo exes open a `
 | File | Role |
 |---|---|
 | `libs/space_xpce_prolog.pl` | Raw Prolog backend: window, retained-object drawing (rect/circle/ellipse/arc/line/polygon/text), Prolog-side transform stack, scanline polygon fill, fonts, images, timer loop |
-| `libs/space_xpce.co` (+ compiled `.pl`/`.cif`) | Cosmos wrapper exposing the `sp` table via `pl::` calls |
-| `libs/space.co` | Entry point, now native-only (JS lines kept as comments per your note) |
+| `libs/space.co` (+ compiled `.pl`/`.cif`) | The Cosmos side of the library: one `rel` per method, each calling a `pl::space_xpce_*` predicate, exported as the `sp` table. It used to be split over `space.co` (a forwarding layer) and `space_xpce.co` (the wrapper); the two are now one file. |
 | `misc/simple_xpce.co`, `misc/demo_space_xpce.co` | Test apps; both built to `.exe` and verified with live windows |
 | `XPCE_BACKEND.md` | Full notes incl. every XPCE quirk found by probing |
 

@@ -1,6 +1,6 @@
 // Sokoban - a box-pushing puzzle built on Space (Cosmos).
 //
-//   cosmos -l demo/sokoban.co
+//   cosmos -l demo/sokoban.co --xpce
 //
 // Push every box onto a goal dot.  A box can only be pushed, never pulled, and
 // it stops dead against a wall or another box.  When every dot is covered the
@@ -22,18 +22,18 @@
 
 require('space', sp)
 require('string', str)
-require('io', io)
 
 // ---------------------------------------------------------------- constants
 
 rel tileSize(t)
     t = 32
 
-// The tallest level is seven rows; the HUD strip sits under it.
-rel hudTop(y)
-    y = 224
+// The HUD strip hangs directly under the last row of the level, and the
+// window is sized to match both: no empty canvas shows around a small level.
+rel hud_top(h, top)
+    top = h * 32
 
-rel hudHeight(hh)
+rel hud_height(hh)
     hh = 60
 
 // ---------------------------------------------------------------- the levels
@@ -244,7 +244,8 @@ rel make_state(n, out)
     reverse_list(boxes, [], boxesR)
     reverse_list(goals, [], goalsR)
     count = lst_len(boxesR)
-    text = 'Level ' + str(n) + ' - push ' + str(count) + ' boxes onto the dots'
+    num_text(count, countText)
+    text = 'Push ' + countText + ' boxes onto the dots'
     out = {
         lvl = n and w = w and h = h and rows = rows and
         px = px and py = py and boxes = boxesR and goals = goalsR and
@@ -344,7 +345,7 @@ rel finish(s, s2)
     all_on(s.boxes, s.goals, win)
     choose(win = 1)
         nextMsg = 'Solved! R for the next level'
-        lastMsg = 'All levels cleared! R to start over'
+        lastMsg = 'All levels cleared! R restarts'
         lvl = s.lvl
         choose(lvl = 3)
             b = s.status:lastMsg
@@ -446,26 +447,45 @@ rel key_action(key, s, s2)
             else
                 s2 = s
 
-// The queue is drained ONCE per frame; `event.get` clears the whole queue, so
-// the keys are filtered by hand out of the drained list.
-rel apply_events(events, s, s2)
-    choose(events = [])
-        s2 = s
-    else
-        events = [e|tail]
-        kind = e.type
-        io.writeln(kind)
-        choose(kind = 'keydown')
-            k = e.key
-            io.writeln(k)
-            key_action(k, s, afterEvent)
+// The keys arrive through the `keypressed` CALLBACK registered with
+// sp.startLoop, not through the event queue: the backend hands over one key at
+// a time and threads the state through key_action.  The scene is static
+// between keys, so update only hands the state back.
+rel same_size(w1, h1, w2, h2, flag)
+    choose(w1 = w2)
+        choose(h1 = h2)
+            flag = 1
         else
-            afterEvent = s
-        apply_events(tail, afterEvent, s2)
+            flag = 0
+    else
+        flag = 0
+
+// The canvas is exactly the level plus the HUD strip.  A new level can have
+// other dimensions, so the window is resized when -- and only when -- they
+// change.  Without this a small level leaves a black band on the right and
+// between the board and the HUD.
+rel fit_window(s)
+    w = s.w
+    h = s.h
+    wpx = w * 32
+    hpx = h * 32 + 60
+    sp.init(wpx, hpx)
+
+rel keypressed(key, s, s2)
+    key_action(key, s, moved)
+    w1 = s.w
+    h1 = s.h
+    w2 = moved.w
+    h2 = moved.h
+    same_size(w1, h1, w2, h2, same)
+    choose(same = 1)
+        true
+    else
+        fit_window(moved)
+    s2 = moved
 
 rel update(s, s2)
-    sp.event.get(events)
-    apply_events(events, s, s2)
+    s2 = s
 
 // ---------------------------------------------------------------- rendering
 
@@ -545,22 +565,30 @@ rel draw_player(s)
     sp.graphics.setColor('#0d1117')
     sp.graphics.circle('fill', cx, cy, t / 2 - 9)
 
+// Cosmos numbers are floats, so str(1.0) is "1.0".  The HUD wants counts,
+// not decimals: drop the ".0" the formatter leaves behind.
+rel num_text(n, t)
+    raw = str(n)
+    str.size(raw, ln)
+    last2 = ln - 2
+    str.slice(raw, 0, last2, t)
+
 rel draw_hud(s)
     g = sp.graphics
-    hudHeight(hh)
-    hudTop(top)
+    hud_height(hh)
+    hud_top(s.h, top)
+    wpx = s.w * 32
     g.setColor('#111a2b')
-    g.rectangle('fill', 0, top, 320, hh)
+    g.rectangle('fill', 0, top, wpx, hh)
     g.setColor('#31405f')
-    g.rectangle('fill', 0, top, 320, 2)
-    moves = s.moves
-    pushes = s.pushes
-    lvl = s.lvl
+    g.rectangle('fill', 0, top, wpx, 2)
+    num_text(s.moves, moves)
+    num_text(s.pushes, pushes)
+    num_text(s.lvl, lvl)
     g.setColor('#c9d1e1')
-    g.print('Level ' + str(lvl), 10, top + 8)
-    g.print('Moves ' + str(moves) + '   Pushes ' + str(pushes), 120, top + 8)
+    g.print('Level ' + lvl + '   Moves ' + moves + '   Pushes ' + pushes, 10, top + 8)
     g.setColor('#7a86a3')
-    g.print('arrows move   U undo   R restart / next', 10, top + 26)
+    g.print('arrows move  U undo  R restart', 10, top + 26)
     g.print(s.status, 10, top + 44)
 
 rel draw(s)
@@ -568,8 +596,8 @@ rel draw(s)
     w = s.w
     g = sp.graphics
     g.clear('#0d1117')
-    g.setFont(g.newFont(12, 'sans', 'normal'))
-    hudTop(top)
+    g.setFont(g.newFont(11, 'sans', 'normal'))
+    hud_top(s.h, top)
     g.setColor('#152039')
     g.rectangle('fill', 0, 0, w * t, top)
     draw_rows(s.rows, 0, w, t)
@@ -578,10 +606,24 @@ rel draw(s)
     draw_hud(s)
 
 // --------------------------------------------------------------------- run
-// The entry keeps the header-only shape of the other Space programs: build the
-// first state, then sp.init and sp.start, all at top level.
+// Build the first state, then start the loop with the callback map.  The
+// window is exactly the level plus its HUD strip; fit_window/1 resizes it
+// when a level of another size is dealt.
 
 make_state(1, initialState)
 
-sp.init(288, 284)
-sp.start(16, {update=update and draw=draw}, initialState)
+initial_w = initialState.w
+initial_h = initialState.h
+init_width = initial_w * 32
+init_height = initial_h * 32 + 60
+
+// The game relation opens the window.  The loop finds the windows that its
+// own goal created, so the window has to be opened inside the relation that
+// is handed to startLoop -- the same shape xp.main_loop/1 uses.
+rel game(_)
+    sp.init(init_width, init_height)
+    sp.open()
+
+sp.startLoop(0.016, init_width, init_height, {
+    update=update and draw=draw and keypressed=keypressed
+}, initialState)

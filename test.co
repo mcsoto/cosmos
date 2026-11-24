@@ -29,3 +29,20 @@ rel main()
 
 print(:test)
 print(:test(1,2))
+
+rel p(s)
+	true
+p(1)
+x2=p()
+
+x!=2
+2!=x
+1!=2
+
+functor(Cons, Functor)
+functor(Person, Functor)
+c=Cons(1,Cons)
+//c=Person
+
+t={x=1 and y=2}
+print(t)

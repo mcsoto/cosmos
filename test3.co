@@ -34,7 +34,8 @@ rel update(_dt, s, s2)
 rel draw(s)
     g = sp.graphics
     g.clear('#1b1b2f')
-    g.setColor('#3050ff')
+    //g.setColor('#3050ff')
+	g.setColor(rgb(48, 80, 255))
     g.rectangle('fill', s.x, 100, 80, 50)
 
 print(sp)
@@ -44,5 +45,6 @@ print('-')
 for(i,x in sp.keyboard)
 	print(i)
 
-sp.init(640, 480)
-sp.start(16, {update=update and draw=draw}, {x=100})
+sp.startLoop(16, 640, 480, {update=update and draw=draw}, {x=100})
+//sp.init(640, 480)
+//sp.start(16, {update=update and draw=draw}, {x=100})

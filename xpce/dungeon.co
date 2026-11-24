@@ -35,7 +35,7 @@
 // keyboard attached, which is how this file is regression tested.  See
 // DUNGEON_TESTING.md.
 
-require('space2', sp)
+require('space', sp)
 require('string', str)
 
 // ---------------------------------------------------------------- constants

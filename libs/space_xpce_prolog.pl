@@ -6,12 +6,23 @@
 %
 % Provides the Prolog predicates backing libs/space_xpce.co. Only XPCE
 % calls verified against SWI-Prolog 10 are used:
-%   retained graphical objects (box/circle/ellipse/arc/line/text/path),
-%   picture display/clear/flush/background/foreground/pen(int),
+%   immediate-mode drawing through ->_redraw_area and the primitive methods
+%   draw_box/draw_arc/draw_line/draw_poly/draw_fill/draw_text/draw_image,
+%   picture open/flush/background/keyboard focus,
 %   timer + pce_main_loop.
-% Unsafe device calls (draw_*/clip/graph_device/pointer polling) are
-% deliberately NOT used: some crash the process on bad arity instead of
-% failing cleanly.
+%
+% The canvas is drawn in IMMEDIATE MODE: a drawing call records a command in
+% the frame's display list, and the window's ->_redraw_area method replays
+% that list with XPCE's primitive drawing methods.  These are the methods
+% XPCE documents as its user-defined-graphics infrastructure -- they paint
+% directly on the device and are meant to be called from ->_redraw_area.
+% Creating a box/circle/text object per shape (the retained-mode approach)
+% allocates an XPCE object, a colour object and a display cell per shape,
+% every frame.  The immediate path allocates one small Prolog term per
+% command and caches the colour objects.
+%
+% Unsafe device calls (clip/graph_device/pointer polling) are still NOT
+% used: some crash the process on bad arity instead of failing cleanly.
 %
 % All public predicates take a Prefix first; an unbound prefix defaults
 % to the atom `default`, so single-window programs just work.
@@ -32,6 +43,10 @@
 :- dynamic space_line_style/2. % space_line_style(Prefix, 'smooth'|'rough')
 :- dynamic space_created/2.   % space_created(Prefix, Time) backend creation time
 :- dynamic space_size/2.      % space_size(Prefix, size(W,H)) last known window size
+:- dynamic space_colour_object/2. % space_colour_object(Hex, Colour) cache
+
+% The frame's display list lives in a global (space_display_) so that a
+% frame does not touch the clause store: see space_display_add/2.
 
 % --- per-frame state ------------------------------------------------------
 %
@@ -107,6 +122,43 @@ space_last(Prefix, Time) :-
 space_set_last(Prefix, Time) :-
     space_key(space_last_, Prefix, Key),
     nb_linkval(Key, Time).
+
+% --- the frame's display list ---------------------------------------------
+%
+% The commands are held newest-first in one global.  Adding a command is a
+% cons onto the head, stored with nb_linkval/2 so the whole list is not
+% copied on every drawing call; ->_redraw_area reverses it once per paint.
+%
+% nb_linkval/2 does not copy, which is what makes the append O(1), but it
+% also means the list cells must not be subject to backtracking: every
+% drawing predicate is deterministic, so the cells stay valid until the
+% frame is replaced.
+%
+% The earlier implementation kept an open difference list and closed it with
+% nb_setarg/3.  That cannot work: nb_setarg/3 *duplicates* a non-atomic
+% value, so assigning the new hole a fresh unbound variable silently broke
+% the sharing between the front list and the hole, and the list stopped
+% growing after the first command.
+
+space_display_reset(Prefix) :-
+    space_key(space_display_, Prefix, Key),
+    nb_linkval(Key, []).
+
+space_display_add(Prefix, Command) :-
+    space_key(space_display_, Prefix, Key),
+    (   catch(nb_getval(Key, Rev), _, fail)
+    ->  true
+    ;   Rev = []
+    ),
+    nb_linkval(Key, [Command | Rev]).
+
+space_display_commands(Prefix, Commands) :-
+    space_key(space_display_, Prefix, Key),
+    (   catch(nb_getval(Key, Rev), _, fail)
+    ->  true
+    ;   Rev = []
+    ),
+    reverse(Rev, Commands).
 
 % Whether the window has the input focus.  It used to be a dynamic fact,
 % and the frame tick rewrote it every frame with retractall/1 and
@@ -370,6 +422,16 @@ tick(G) :->
     get(G, prefix, Prefix),
     space_xpce_tick(Prefix).
 
+% The repaint hook.  XPCE calls this whenever the window needs painting; the
+% frame's drawing commands were recorded in the display list, and replaying
+% them with the primitive draw_* methods is the whole of the rendering.
+% Nothing is retained between paints except that list (which the next frame
+% replaces), so there are no per-shape graphical objects to manage.
+'_redraw_area'(G, _Area:area) :->
+    "Replay the recorded frame through the primitive drawing methods"::
+    get(G, prefix, Prefix),
+    space_xpce_paint(Prefix, G).
+
 :- pce_end_class.
 
 % The timer that drives the frames.  It sends tick to the game, so the game
@@ -405,12 +467,21 @@ space_round(Value, Int) :-
 % failing.  The fallback has to be caught here: the callers
 % (space_xpce_clear/2 and friends) are not wrapped, so a failure would
 % propagate out of the rel and abort the frame.
+%
+% The colour OBJECT is cached by its "#rrggbb" spelling: a drawing call used
+% to build a new colour object for every shape, every frame, although the
+% same handful of colours is used over and over.
 space_colour(Color, Colour) :-
-    (   catch(space_colour_channels(Color, R, G, B), _, fail)
+    space_xpce_colour_string(Color, Hex),
+    (   space_colour_object(Hex, Colour)
     ->  true
-    ;   R = 255, G = 255, B = 255
-    ),
-    new(Colour, colour(@default, R, G, B)).
+    ;   (   catch(space_colour_channels(Color, R, G, B), _, fail)
+        ->  true
+        ;   R = 255, G = 255, B = 255
+        ),
+        new(Colour, colour(@default, R, G, B)),
+        assertz(space_colour_object(Hex, Colour))
+    ).
 
 space_colour_channels(Color, R, G, B) :-
     (   space_xpce_colour_hex(Color, R, G, B)
@@ -486,20 +557,30 @@ space_width_for(Prefix, Width) :-
 % getHeight/1 used to answer a hardcoded 640x480 whatever the program asked
 % for in init/2, so a program that sized its window differently still got
 % the wrong numbers.
-space_xpce_window_size(Prefix, W, H) :-
+%
+% The read is separated from the bookkeeping: the frame tick needs the size
+% every frame, and rewriting the cached fact each time would put a
+% retract/assert pair in the frame for no reason.
+space_canvas_size(Prefix, W, H) :-
     (   space_window(Prefix, Window),
         catch(get(Window, width, W0), _, fail),
         catch(get(Window, height, H0), _, fail),
         number(W0), number(H0)
-    ->  W = W0, H = H0,
-        retractall(space_size(Prefix, _)),
-        assertz(space_size(Prefix, size(W0, H0)))
+    ->  W = W0, H = H0
     ;   (   space_size(Prefix, size(W2, H2))
         ->  W = W2, H = H2
         ;   space_pending(Prefix, W3, H3)
         ->  W = W3, H = H3
         ;   W = 640, H = 480
         )
+    ).
+
+space_xpce_window_size(Prefix, W, H) :-
+    space_canvas_size(Prefix, W, H),
+    (   space_size(Prefix, size(W, H))
+    ->  true
+    ;   retractall(space_size(Prefix, _)),
+        assertz(space_size(Prefix, size(W, H)))
     ).
 
 space_xpce_get_width(Prefix0, W) :-
@@ -571,32 +652,107 @@ space_shear_is_zero(Prefix) :-
     ; true
     ).
 
-% Display a graphical with current ink (fill and/or outline) at a point.
-% Test the mode with space_is_fill/1, not by matching the atom `fill`: Cosmos
-% single-quoted literals are strings, so a caller sends "fill" and a head match
-% on the atom silently fell through to the outline clause.
+% The ink, pen and fill of a shape.  A filled shape is filled with the ink
+% and outlined with it too, exactly as the retained version did (it set both
+% ->fill and ->colour).  Test the mode with space_is_fill/1, not by matching
+% the atom `fill`: Cosmos single-quoted literals are strings, so a caller
+% sends "fill" and a head match on the atom would silently fall through.
 %
-% The method that fills a graphical in XPCE 10 is `->fill`.  It is NOT
-% `->fill_pattern`: that method simply does not exist on box/circle/ellipse
-% (verified -- the send fails with "No implementation for: ->fill_pattern"),
-% and because the failing send aborted the caller it took every filled
-% rectangle and circle with it.  `->colour` strokes the OUTLINE; a filled
-% shape needs both when the fill is meant to cover the stroke too.
-space_show_shape(Window, Prefix, Obj, Mode, XI, YI) :-
-    space_ink_for(Prefix, Colour),
-    space_width_for(Prefix, W), space_round(W, WI),
-    ( space_is_fill(Mode) ->
-        send(Obj, fill, Colour),
-        catch(send(Obj, colour, Colour), _, true)
-    ; catch(send(Obj, colour, Colour), _, true)
-    ),
-    catch(send(Obj, pen, WI), _, true),
-    send(Window, display, Obj, point(XI, YI)).
+% `@nil` is what the primitive draw_* methods expect for "do not fill".
+space_shape_colours(Prefix, Mode, Ink, Pen, Fill) :-
+    space_ink_for(Prefix, Ink),
+    space_pen_for(Prefix, Pen),
+    (   space_is_fill(Mode)
+    ->  Fill = Ink
+    ;   Fill = @nil
+    ).
 
-space_show_at(Window, Prefix, Obj, Mode, X, Y) :-
-    space_apply(Prefix, X, Y, X2, Y2),
-    space_round(X2, XI), space_round(Y2, YI),
-    space_show_shape(Window, Prefix, Obj, Mode, XI, YI).
+space_pen_for(Prefix, Pen) :-
+    space_width_for(Prefix, W),
+    space_round(W, Pen).
+
+% --- replaying a frame -------------------------------------------------------
+%
+% ->_redraw_area is the only place where the primitive draw_* methods may be
+% called.  Each command carries the ink, pen and fill it was recorded with,
+% because XPCE is free to change the graphics state between two paints.
+%
+% The whole replay is wrapped in save/restore: returning from ->_redraw_area
+% with a modified graphics state is not allowed.
+%
+% No command may abort the goal: a bad send inside ->_redraw_area pops a
+% modal error dialog and freezes the application, so every command is caught
+% and the rest of the frame is still painted.
+
+space_xpce_paint(Prefix, G) :-
+    (   catch(space_display_commands(Prefix, Commands), _, fail)
+    ->  true
+    ;   Commands = []
+    ),
+    send(G, save_graphics_state),
+    forall(member(Command, Commands),
+           catch(( space_paint_command(G, Command)
+                 -> true
+                 ; true
+                 ), _, true)),
+    send(G, restore_graphics_state).
+
+space_paint_command(G, fill(X, Y, W, H, Colour)) :- !,
+    send(G, draw_fill, X, Y, W, H, Colour).
+
+space_paint_command(G, box(X, Y, W, H, Fill, Ink, Pen)) :- !,
+    send(G, graphics_state, Pen, none, Ink),
+    send(G, draw_box, X, Y, W, H, 0, Fill).
+
+space_paint_command(G, line(X1, Y1, X2, Y2, Ink, Pen)) :- !,
+    send(G, graphics_state, Pen, none, Ink),
+    send(G, draw_line, X1, Y1, X2, Y2).
+
+space_paint_command(G, ellipse(X, Y, W, H, Fill, Ink, Pen)) :- !,
+    send(G, graphics_state, Pen, none, Ink),
+    send(G, draw_arc, X, Y, W, H, 0, 360, Fill).
+
+space_paint_command(G, arc(X, Y, W, H, A1, A2, Fill, Ink, Pen)) :- !,
+    send(G, graphics_state, Pen, none, Ink),
+    send(G, draw_arc, X, Y, W, H, A1, A2, Fill).
+
+space_paint_command(G, poly(Points, Fill, Ink, Pen)) :- !,
+    send(G, graphics_state, Pen, none, Ink),
+    new(Chain, chain()),
+    forall(member(point(X, Y), Points),
+           catch(send(Chain, append, point(X, Y)), _, true)),
+    send(G, draw_poly, Chain, @on, Fill).
+
+space_paint_command(G, text(String, Font, X, Baseline, Ink)) :- !,
+    send(G, graphics_state, 1, none, Ink),
+    send(G, draw_text, String, Font, X, Baseline).
+
+space_paint_command(G, text_box(String, Font, X, Y, W, HAdjust, Ink)) :- !,
+    send(G, graphics_state, 1, none, Ink),
+    send(G, draw_text, String, Font, X, Y, W, 0, HAdjust, top).
+
+space_paint_command(G, image(Image, X, Y)) :- !,
+    send(G, draw_image, Image, X, Y).
+
+space_paint_command(_, _).
+
+% Start a frame: the previous frame's commands are dropped, and the canvas is
+% cleared to the remembered background colour.  Recording the clear as a
+% command means an expose after the frame replays exactly the same image.
+space_xpce_frame_begin(Prefix) :-
+    (   space_bg(Prefix, Hex)
+    ->  true
+    ;   Hex = "#000000"
+    ),
+    space_colour(Hex, Colour),
+    space_xpce_new_list(Prefix, Colour).
+
+% Begin a new display list that starts with a full-canvas fill.  clear/1 and
+% the frame tick both need exactly this.
+space_xpce_new_list(Prefix, Colour) :-
+    space_display_reset(Prefix),
+    space_canvas_size(Prefix, W, H),
+    space_display_add(Prefix, fill(0, 0, W, H, Colour)).
 
 % --- init / main loop ------------------------------------------------------
 
@@ -654,6 +810,11 @@ space_xpce_open_window(Prefix) :-
       % object with its own start-up and its own tick, like the SDL demos.
       new(Window, space_game(Prefix)),
       send(Window, name, 'Cosmos Space'),
+      % The canvas is exactly the size the program asked for, so there is
+      % nothing to scroll.  Leaving the picture's default scrollbars on
+      % reserves a ~17 pixel gutter on the right and the bottom: the frame is
+      % bigger than the picture and the clear colour shows through it.
+      catch(send(Window, scrollbars, none), _, true),
       send(Window, size, size(W, H)),
       send(Window, open),
       % Keyboard events are delivered to the graphical selected by
@@ -672,7 +833,16 @@ space_xpce_open_window(Prefix) :-
       ( space_created(Prefix, _) -> true
       ; get_time(Now), assertz(space_created(Prefix, Now))
       ),
-      ( space_bg(Prefix, _) -> true ; assertz(space_bg(Prefix, "#000000")) ),
+      % Give the window the Space background from the start.  The frame fill
+      % covers the canvas, but an expose before the first tick (or during a
+      % resize) would otherwise show XPCE's default background.
+      (   space_bg(Prefix, BgHex)
+      ->  true
+      ;   BgHex = "#000000",
+          assertz(space_bg(Prefix, BgHex))
+      ),
+      space_colour(BgHex, BgColour),
+      catch(send(Window, background, BgColour), _, true),
       ( space_fg(Prefix, _) -> true ; assertz(space_fg(Prefix, "#ffffff")) ),
       ( space_line_style(Prefix, _) -> true ; assertz(space_line_style(Prefix, "smooth")) ),
       retractall(space_mouse(Prefix, _, _, _)),
@@ -712,9 +882,10 @@ space_xpce_start(Prefix0, IntervalMs, Callbacks, InitialState, W, H) :-
 %
 % The interval is in SECONDS here, like the XPCE timer; sp.start/3 takes
 % milliseconds.
-space_xpce_start_loop_game(Prefix0, IntervalSeconds, Game, Callbacks, State) :-
+space_xpce_start_loop_game(Prefix0, IntervalMs, Game, Callbacks, State) :-
     space_prefix(Prefix0, Prefix),
-    IntervalMs is IntervalSeconds * 1000.0,
+    %IntervalMs is IntervalSeconds * 1000.0,
+    writeln("Ms:"+IntervalMs),
     space_set_frame(Prefix, IntervalMs, Callbacks),
     space_set_state(Prefix, State),
     get_time(Now),
@@ -732,7 +903,7 @@ space_xpce_goal(Closure, Argv) :-
     call_cl(Closure, [Argv]).
 
 space_xpce_start_loop(Prefix0, IntervalMs, Callbacks, State) :-
-    space_prefix(Prefix0, Prefix),
+	space_prefix(Prefix0, Prefix),
     space_set_frame(Prefix, IntervalMs, Callbacks),
     space_set_state(Prefix, State),
     % The window must be created inside pce_main_loop's boot goal:
@@ -779,6 +950,10 @@ space_xpce_tick(Prefix) :-
     ( space_frame(Prefix, Ms, Callbacks),
       space_state(Prefix, State),
       space_window(Prefix, Window) ->
+        % The frame's display list starts empty and with a background fill.
+        % It is rebuilt by whatever the callbacks draw below and then replayed
+        % by ->_redraw_area.
+        space_xpce_frame_begin(Prefix),
         get_time(Now),
         ( space_last(Prefix, Last) -> Dt0 is Now - Last ; Dt0 = 0.016 ),
         space_set_last(Prefix, Now),
@@ -811,14 +986,17 @@ space_xpce_tick(Prefix) :-
         ; NewState = State1
         ),
         space_set_state(Prefix, NewState),
-        %catch(send(Window, clear), _, true),
         ( get_assoc("draw", Callbacks, Draw) ->
             catch(call_cl(Draw, [NewState]), E2, print_message(warning, E2))
         ; true
         ),
-        catch(send(Window, flush), _, true)
+        % Ask for the canvas to be repainted from the display list just
+        % recorded.  flush pushes it to the window system; redraw guarantees
+        % ->_redraw_area runs even when no graphical object changed (there
+        % are none any more -- the picture is drawn in immediate mode).
+        catch((send(Window, redraw), send(Window, flush)), _, true)
     ; true
-    ).
+    ),!. %remove potential choice-points
 
 % The step is clamped.
 %
@@ -860,12 +1038,16 @@ space_xpce_call_update(Update, Dt, State, NewState) :-
 
 % --- graphics ---------------------------------------------------------------
 
+% A clear starts a new display list (everything drawn earlier in the frame is
+% gone, exactly as it would be on a real canvas) and records a fill with the
+% new background colour, so a repaint reproduces the cleared canvas.
 space_xpce_clear(Prefix0, Color) :-
     space_window_checked(Prefix0, Window),
     space_prefix(Prefix0, Prefix),
     space_colour(Color, Colour),
     space_xpce_remember_colour(Prefix, bg, Color),
-    catch((send(Window, background, Colour), send(Window, clear)), _, true).
+    catch(send(Window, background, Colour), _, true),
+    space_xpce_new_list(Prefix, Colour).
 
 % The foreground colour (the ink) and the background colour are kept apart.
 % setBackgroundColor used to call the same routine as setColor, so naming a
@@ -942,54 +1124,47 @@ space_xpce_hex_digit(N, D) :-
     ).
 
 space_xpce_rectangle(Prefix0, Mode, X0, Y0, W0, H0) :-
-    space_window_checked(Prefix0, Window),
+    space_window_checked(Prefix0, _Window),
     space_prefix(Prefix0, Prefix),
     ( space_angle_is_zero(Prefix), space_shear_is_zero(Prefix) ->
         space_apply(Prefix, X0, Y0, XA, YA),
         space_round(XA, XI), space_round(YA, YI),
         space_xform(Prefix, _, _, _, SX, SY, _, _),
-        WI is round(W0 * SX), HI is round(H0 * SY),
-        new(Obj, box(WI, HI)),
-        space_show_shape(Window, Prefix, Obj, Mode, XI, YI)
+        WI is round(abs(W0 * SX)), HI is round(abs(H0 * SY)),
+        space_shape_colours(Prefix, Mode, Ink, Pen, Fill),
+        space_display_add(Prefix, box(XI, YI, WI, HI, Fill, Ink, Pen))
     ; % rotated or sheared: draw as polygon of the four corners
       X1 is X0 + W0, Y1 is Y0 + H0,
       space_xpce_polygon(Prefix0, Mode, [X0, Y0, X1, Y0, X1, Y1, X0, Y1])
     ).
 
 space_xpce_line(Prefix0, Points) :-
-    space_window_checked(Prefix0, Window),
+    space_window_checked(Prefix0, _Window),
     space_prefix(Prefix0, Prefix),
-    space_ink_for(Prefix, Colour),
-    space_width_for(Prefix, W), space_round(W, WI),
+    space_ink_for(Prefix, Ink), space_pen_for(Prefix, Pen),
     space_segments(Points, Segments),
     forall(member([Ax, Ay, Bx, By], Segments),
            ( space_apply(Prefix, Ax, Ay, XA, YA),
              space_apply(Prefix, Bx, By, XB, YB),
              space_round(XA, XAI), space_round(YA, YAI),
              space_round(XB, XBI), space_round(YB, YBI),
-             new(Obj, line(XAI, YAI, XBI, YBI)),
-             catch(send(Obj, colour, Colour), _, true),
-             catch(send(Obj, pen, WI), _, true),
-             send(Window, display, Obj)
+             space_display_add(Prefix, line(XAI, YAI, XBI, YBI, Ink, Pen))
            )).
 
-% A single point.  XPCE has no dot primitive, so a one-pixel filled box
-% stands in for it.
+% A single point.  XPCE's draw_fill paints a one-pixel square.
 space_xpce_point(Prefix0, X, Y) :-
     space_xpce_points(Prefix0, [X, Y]).
 
 % Several points, each its own dot.
 space_xpce_points(Prefix0, Points) :-
-    space_window_checked(Prefix0, Window),
+    space_window_checked(Prefix0, _Window),
     space_prefix(Prefix0, Prefix),
-    space_ink_for(Prefix, Colour),
+    space_ink_for(Prefix, Ink),
     space_pairs(Points, Verts),
     forall(member([X, Y], Verts),
            ( space_apply(Prefix, X, Y, XA, YA),
              space_round(XA, XI), space_round(YA, YI),
-             new(Obj, box(1, 1)),
-             catch(send(Obj, fill, Colour), _, true),
-             send(Window, display, Obj, point(XI, YI))
+             space_display_add(Prefix, fill(XI, YI, 1, 1, Ink))
            )).
 
 space_segments([Ax, Ay, Bx, By | Rest], [[Ax, Ay, Bx, By] | Tail]) :- !,
@@ -997,201 +1172,161 @@ space_segments([Ax, Ay, Bx, By | Rest], [[Ax, Ay, Bx, By] | Tail]) :- !,
 space_segments(_, []).
 
 space_xpce_circle(Prefix0, Mode, X, Y, R0) :-
-    space_window_checked(Prefix0, Window),
+    space_window_checked(Prefix0, _Window),
     space_prefix(Prefix0, Prefix),
     space_scale_factor(Prefix, F),
     R is R0 * F,
     space_round(R, RI), D is max(1, 2 * RI),
-    new(Obj, circle(D)),
-    space_show_at(Window, Prefix, Obj, Mode, X - R, Y - R).
+    % The centre is transformed, not the top-left corner: applying the
+    % transform to X-R/Y-R would scale the radius a second time.
+    space_apply(Prefix, X, Y, XC, YC),
+    space_round(XC, XCI), space_round(YC, YCI),
+    XI is XCI - RI, YI is YCI - RI,
+    space_shape_colours(Prefix, Mode, Ink, Pen, Fill),
+    space_display_add(Prefix, ellipse(XI, YI, D, D, Fill, Ink, Pen)).
 
 space_xpce_ellipse(Prefix0, Mode, X, Y, RX0, RY0) :-
-    space_window_checked(Prefix0, Window),
+    space_window_checked(Prefix0, _Window),
     space_prefix(Prefix0, Prefix),
     space_scale_factor(Prefix, F),
     RX is RX0 * F, RY is RY0 * F,
     space_round(RX, RXI), space_round(RY, RYI),
     DW is max(1, 2 * RXI), DH is max(1, 2 * RYI),
-    new(Obj, ellipse(DW, DH)),
-    space_show_at(Window, Prefix, Obj, Mode, X - RX, Y - RY).
+    space_apply(Prefix, X, Y, XC, YC),
+    space_round(XC, XCI), space_round(YC, YCI),
+    XI is XCI - RXI, YI is YCI - RYI,
+    space_shape_colours(Prefix, Mode, Ink, Pen, Fill),
+    space_display_add(Prefix, ellipse(XI, YI, DW, DH, Fill, Ink, Pen)).
 
 % An arc.
 %
-% Three things the Space API and XPCE disagree about, all of which made
-% every arc come out wrong:
-%   * XPCE wants DEGREES, the Space API speaks RADIANS.
-%   * XPCE's third argument is the SIZE of the sweep, not its end angle.
-%   * XPCE's first argument is the RADIUS, not the diameter.
+% The Space API speaks radians and gives the arc's centre and radius; XPCE's
+% draw_arc takes a bounding box and degrees.  The angles keep the Space
+% convention: 0 is the positive x-axis and they grow counter-clockwise on
+% screen, which is what XPCE does as well.  A rotation of the current
+% transform is added to both angles.
 %
-% The angles keep the Space API's convention: 0 is the positive x-axis and
-% they grow counter-clockwise on screen, which is what XPCE does as well.
+% draw_arc itself has no "close" argument: a filled arc is a pie sector and
+% an unfilled one is just the curve.  The Space API's open/pie/chord choice
+% is therefore completed by hand for the unfilled case, with the same radii
+% or chord line the old arc object drew.
 space_xpce_arc(Prefix0, Mode, ArcType, X, Y, R0, A0, A1) :-
-    space_window_checked(Prefix0, Window),
+    space_window_checked(Prefix0, _Window),
     space_prefix(Prefix0, Prefix),
     space_scale_factor(Prefix, F),
     R is R0 * F,
-    space_round(R, RI),
-    D is max(1, RI),
+    space_round(R, RI), D is max(1, 2 * RI),
+    space_apply(Prefix, X, Y, XC, YC),
+    space_round(XC, XCI), space_round(YC, YCI),
+    XI is XCI - RI, YI is YCI - RI,
     ( space_xform(Prefix, _, _, Ang, _, _, _, _) -> B0 is A0 + Ang, B1 is A1 + Ang
     ; B0 = A0, B1 = A1
     ),
     D0 is B0 * 180.0 / pi,
     D1 is B1 * 180.0 / pi,
-    Size is D1 - D0,
-    new(Obj, arc(D, D0, Size)),
-    space_xpce_arc_close(ArcType, Obj),
-    space_show_at(Window, Prefix, Obj, Mode, X - R, Y - R).
-
-% The Space API spells the two kinds of arc 'open' and 'pie'; XPCE closes an
-% arc with none, pie_slice or chord.
-space_xpce_arc_close(ArcType, Obj) :-
-    (   space_xpce_arc_type(ArcType, Close)
-    ->  catch(send(Obj, close, Close), _, true)
-    ;   true
+    space_shape_colours(Prefix, Mode, Ink, Pen, Fill),
+    space_display_add(Prefix, arc(XI, YI, D, D, D0, D1, Fill, Ink, Pen)),
+    (   space_is_fill(Mode)
+    ->  true
+    ;   space_xpce_arc_close(Prefix, ArcType, Ink, Pen, XCI, YCI, RI, B0, B1)
     ).
 
-space_xpce_arc_type(ArcType, pie_slice) :-
-    (   ArcType == "pie" ; ArcType == pie ; ArcType == "pie_slice" ), !.
-space_xpce_arc_type(ArcType, chord) :-
+space_xpce_arc_close(Prefix, ArcType, Ink, Pen, XC, YC, R, A0, A1) :-
+    space_xpce_arc_close_type(ArcType, Type),
+    (   Type == none
+    ->  true
+    ;   space_xpce_arc_point(XC, YC, R, A0, PX0, PY0),
+        space_xpce_arc_point(XC, YC, R, A1, PX1, PY1),
+        (   Type == chord
+        ->  space_display_add(Prefix, line(PX0, PY0, PX1, PY1, Ink, Pen))
+        ;   space_display_add(Prefix, line(XC, YC, PX0, PY0, Ink, Pen)),
+            space_display_add(Prefix, line(XC, YC, PX1, PY1, Ink, Pen))
+        )
+    ).
+
+space_xpce_arc_close_type(ArcType, pie) :-
+    (   ArcType == "pie" ; ArcType == pie
+    ;   ArcType == "pie_slice" ; ArcType == pie_slice
+    ), !.
+space_xpce_arc_close_type(ArcType, chord) :-
     (   ArcType == "chord" ; ArcType == chord ), !.
-space_xpce_arc_type(_, none).
+space_xpce_arc_close_type(_, none).
+
+% The point on the (screen) circle at the given Space angle.
+space_xpce_arc_point(XC, YC, R, Angle, PX, PY) :-
+    PX is round(XC + R * cos(Angle)),
+    PY is round(YC - R * sin(Angle)).
 
 space_xpce_polygon(Prefix0, Mode, Points) :-
-    space_window_checked(Prefix0, Window),
+    space_window_checked(Prefix0, _Window),
     space_prefix(Prefix0, Prefix),
-    ( space_is_fill(Mode) ->
-        space_polygon_fill(Window, Prefix, Points)
-    ; space_polygon_outline(Window, Prefix, Points)
-    ).
-
-space_polygon_outline(Window, Prefix, Points) :-
-    space_close_points(Points, Closed),
-    space_xpce_line_for(Window, Prefix, Closed).
-
-space_xpce_line_for(Window, Prefix, Points) :-
-    space_ink_for(Prefix, Colour),
-    space_width_for(Prefix, W), space_round(W, WI),
-    space_segments(Points, Segments),
-    forall(member([Ax, Ay, Bx, By], Segments),
-           ( space_apply(Prefix, Ax, Ay, XA, YA),
-             space_apply(Prefix, Bx, By, XB, YB),
-             space_round(XA, XAI), space_round(YA, YAI),
-             space_round(XB, XBI), space_round(YB, YBI),
-             new(Obj, line(XAI, YAI, XBI, YBI)),
-             catch(send(Obj, colour, Colour), _, true),
-             catch(send(Obj, pen, WI), _, true),
-             send(Window, display, Obj)
-           )).
-
-space_close_points([X0, Y0 | Rest], Closed) :-
-    append([X0, Y0 | Rest], [X0, Y0], Closed).
-
-% Even-odd scanline fill using 1px-high filled boxes (all XPCE-safe calls).
-space_polygon_fill(Window, Prefix, Points) :-
     space_pairs(Points, Verts),
     Verts = [_ | _],
-    findall(Y, (member([_, Y], Verts), space_round(Y, _)), _),
-    space_bounds(Verts, _X0, YMin0, _X1, YMax0),
-    space_round(YMin0, YMin), space_round(YMax0, YMax),
-    space_ink_for(Prefix, Colour),
-    forall(between(YMin, YMax, Y),
-           space_scan_span(Verts, Y, Window, Prefix, Colour)).
+    space_ink_for(Prefix, Ink), space_pen_for(Prefix, Pen),
+    (   space_is_fill(Mode)
+    ->  Fill = Ink
+    ;   Fill = @nil
+    ),
+    space_polygon_points(Prefix, Verts, Scaled),
+    space_display_add(Prefix, poly(Scaled, Fill, Ink, Pen)).
+
+space_polygon_points(Prefix, [[X, Y] | Rest], [point(XI, YI) | Tail]) :-
+    space_apply(Prefix, X, Y, XA, YA),
+    space_round(XA, XI), space_round(YA, YI),
+    space_polygon_points(Prefix, Rest, Tail).
+space_polygon_points(_, [], []).
 
 space_pairs([], []).
 space_pairs([X, Y | Rest], [[X, Y] | Tail]) :- space_pairs(Rest, Tail).
 
-space_bounds([[X0, Y0] | Rest], XMin, YMin, XMax, YMax) :-
-    space_extend_all(Rest, X0, Y0, X0, Y0, XMin, YMin, XMax, YMax).
-
-space_extend_all([], Ax, Ay, Bx, By, Ax, Ay, Bx, By).
-space_extend_all([[X, Y] | Rest], Ax, Ay, Bx, By, XMin, YMin, XMax, YMax) :-
-    Nx is min(Ax, X), Ny is min(Ay, Y), Xx is max(Bx, X), Xy is max(By, Y),
-    space_extend_all(Rest, Nx, Ny, Xx, Xy, XMin, YMin, XMax, YMax).
-
-space_scan_span(Verts, Y, Window, Prefix, Colour) :-
-    space_edge_xs(Verts, Y, Xs),
-    msort(Xs, Sorted),
-    space_fill_pairs(Sorted, Y, Window, Prefix, Colour).
-
-space_edge_xs(Verts, Y, Xs) :-
-    space_edges(Verts, Edges),
-    findall(X, (member([[X1, Y1], [X2, Y2]], Edges),
-                Y1 =\= Y2,
-                Y >= min(Y1, Y2), Y < max(Y1, Y2),
-                X is X1 + (Y - Y1) * (X2 - X1) / (Y2 - Y1)),
-            Xs).
-
-space_edges(Verts, Edges) :-
-    Verts = [First | _],
-    append(Verts, [First], Closed),
-    space_adjacent(Closed, Edges).
-
-space_adjacent([_], []) :- !.
-space_adjacent([A, B | Rest], [[A, B] | Tail]) :- space_adjacent([B | Rest], Tail).
-space_adjacent([], []).
-
-space_fill_pairs([Xa, Xb | Rest], Y, Window, Prefix, Colour) :- !,
-    space_apply(Prefix, Xa, Y, PXa, PY),
-    space_apply(Prefix, Xb, Y, PXb, _),
-    space_round(PXa, XI), space_round(PY, YI),
-    space_round(PXb, XB),
-    ( XB > XI ->
-        W is XB - XI,
-        new(Obj, box(W, 1)),
-        send(Obj, fill, Colour),
-        send(Window, display, Obj, point(XI, YI))
-    ; true
-    ),
-    space_fill_pairs(Rest, Y, Window, Prefix, Colour).
-space_fill_pairs(_, _, _, _, _).
-
-% Draw text.  The point is the TOP-LEFT of the text, which is the
-% convention the Space API uses and the one XPCE's text objects already
-% follow.
+% Draw text.  The point is the TOP-LEFT of the text, which is the convention
+% the Space API uses; draw_text positions on the baseline, so the font's
+% ascent is added when the command is replayed (see space_paint_command/2).
 space_xpce_print(Prefix0, Text, X, Y) :-
     space_xpce_print_at(Prefix0, Text, X, Y, none, 0.0).
 
-% printf/5: the text is laid out inside a box of the given width and
-% aligned in it.  The width was ignored before, so a right-aligned line came
-% out at the left edge of the box.
+% printf/5: the text is laid out inside a box of the given width and aligned
+% in it.  draw_text does the alignment itself, which is more accurate than
+% measuring the string and offsetting it by hand.
 space_xpce_printf(Prefix0, Text, X, Y, Width, Align) :-
     space_xpce_print_at(Prefix0, Text, X, Y, Align, Width).
 
-space_xpce_print_at(Prefix0, Text, X, Y, Align, Width) :-
-    space_window_checked(Prefix0, Window),
+space_xpce_print_at(Prefix0, Text0, X, Y, Align, Width) :-
+    space_window_checked(Prefix0, _Window),
     space_prefix(Prefix0, Prefix),
-    ( string(Text) -> atom_string(Atom, Text) ; Atom = Text ),
+    ( string(Text0) -> Text = Text0 ; atom_string(Text0, Text) ),
     space_font_for(Prefix, Font),
-    space_ink_for(Prefix, Colour),
-    new(Obj, text(Atom)),
-    catch(send(Obj, font, Font), _, true),
-    catch(send(Obj, colour, Colour), _, true),
-    space_xpce_text_width(Prefix, Obj, Atom, TW),
-    space_xpce_align_offset(Align, Width, TW, DX),
-    space_apply(Prefix, X + DX, Y, X2, Y2),
-    space_round(X2, XI), space_round(Y2, YI),
-    send(Window, display, Obj, point(XI, YI)).
-
-% The width of a text object.  XPCE can measure a text object, but one that
-% was never displayed may not have a size yet, so the font size times a
-% rough per-character width is the fallback.
-space_xpce_text_width(Prefix, Obj, Text, TW) :-
-    (   catch(get(Obj, size, Size), _, fail),
-        catch(get(Size, width, W), _, fail),
-        number(W)
-    ->  TW = W
-    ;   ( space_font(Prefix, spec(_, _, FontSize)) -> true ; FontSize = 12 ),
-        atom_length(Text, Len),
-        TW is 0.6 * FontSize * Len
+    space_ink_for(Prefix, Ink),
+    space_apply(Prefix, X, Y, XA, YA),
+    space_round(XA, XI), space_round(YA, YI),
+    (   Align == none
+    ->  space_text_baseline(Font, YI, Baseline),
+        space_display_add(Prefix, text(Text, Font, XI, Baseline, Ink))
+    ;   space_xpce_scaled_width(Prefix, Width, BW),
+        space_xpce_hadjust(Align, HAdjust),
+        space_display_add(Prefix, text_box(Text, Font, XI, YI, BW, HAdjust, Ink))
     ).
 
-% Where the text starts inside the box it was given.
-space_xpce_align_offset(Align, Width, TW, DX) :-
+% The baseline of a text whose top-left is Y.  XPCE's text object keeps its
+% point at the top-left corner, so the baseline sits one ascent lower.
+space_text_baseline(Font, Y, Baseline) :-
+    (   catch(get(Font, ascent, A), _, fail), number(A)
+    ->  Baseline is Y + A
+    ;   catch(get(Font, height, H), _, fail), number(H)
+    ->  Baseline is Y + round(H * 0.8)
+    ;   Baseline = Y
+    ).
+
+space_xpce_scaled_width(Prefix, Width, BW) :-
+    space_xform(Prefix, _, _, _, SX, _, _, _),
+    BW is max(0, round(Width * abs(SX))).
+
+space_xpce_hadjust(Align, HAdjust) :-
     (   ( Align == "center" ; Align == center )
-    ->  DX is (Width - TW) / 2
+    ->  HAdjust = center
     ;   ( Align == "right" ; Align == right )
-    ->  DX is Width - TW
-    ;   DX = 0.0
+    ->  HAdjust = right
+    ;   HAdjust = left
     ).
 
 % --- transform stack (Prolog-side; XPCE-safe) --------------------------------
@@ -1357,10 +1492,9 @@ space_xpce_load_image(Prefix0, Source, Name) :-
 space_xpce_draw_image(Prefix0, Name, X, Y) :-
     space_prefix(Prefix0, Prefix),
     space_image(Prefix, Name, Image),
-    space_window(Prefix, Window),
     space_apply(Prefix, X, Y, X2, Y2),
     space_round(X2, XI), space_round(Y2, YI),
-    catch(send(Window, display, Image, point(XI, YI)), _, true).
+    space_display_add(Prefix, image(Image, XI, YI)).
 
 % --- input ------------------------------------------------------------------
 %
@@ -2226,7 +2360,9 @@ space_xpce_key_name(N, Name) :-
     ->  Name = N
     ;   atom(N)
     ->  atom_string(N, Name)
-    ;   number_string(N, Name)
+    ;   number(N)
+    ->  number_string(N, Name)
+    ;   Name = ""
     ).
 
 % PyGame-style event queue.  get/2 hands the accumulated list over and

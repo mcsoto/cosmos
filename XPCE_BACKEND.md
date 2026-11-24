@@ -7,10 +7,9 @@ SWI-Prolog's XPCE toolkit (`library(pce)` + `library(pce_main)`).
 
 | File | Role |
 | --- | --- |
-| `libs/space.co` | Public entry point. A forwarding layer: one `rel` per method delegating to `space_xpce`, re-exported as a nested table so consumers are type/arity checked. See `XPCE_SIMPLE_LIBRARY.md`. |
-| `libs/space_xpce.co` | Cosmos wrapper. One `rel` per method name (table literals cannot overload), calling `pl::space_xpce_*` predicates. Requiring this module directly gives full compile-time checking of `sp.init` / `sp.graphics`. |
+| `libs/space.co` | Public entry point, and the whole Cosmos side of the library: one `rel` per method name (table literals cannot overload), each calling a `pl::space_xpce_*` predicate, re-exported as a nested table so consumers are type/arity checked. See `XPCE_SIMPLE_LIBRARY.md`. |
 | `libs/space_xpce_prolog.pl` | Raw Prolog implementation (window, retained-object drawing, timer loop). Loaded at **runtime** from an absolute path recorded at build time (see below). Never embedded via `qsave`: a saved image containing `library(pce)` does not start. |
-| `libs/space_xpce.pl` / `.cif` | Compiled form of `space_xpce.co` (checked in, like other libs). |
+| `libs/space.pl` / `.cif` | Compiled form of `space.co` (checked in, like other libs). |
 | `misc/simple_xpce.co` | Minimal app: one rect, circle, ellipse, line, text. |
 | `misc/moving_rect.co` | Animated app: the Cosmos equivalent of `ui2.pl`'s moving rectangle. |
 | `test4.co` | Header-only app (`--xpce`): arrow-key-controlled rectangle, driven by the event queue. |
@@ -20,7 +19,7 @@ SWI-Prolog's XPCE toolkit (`library(pce)` + `library(pce_main)`).
 ## API covered
 
 `sp.init(w,h)`, `sp.open()`, `sp.start(ms,callbacks,state)`,
-`sp.startLoop(seconds,game,callbacks,state)`, `sp.startCanvas(fps,callbacks,state)`,
+`sp.startLoop(seconds,width,height,callbacks,state)`, `sp.startCanvas(fps,callbacks,state)`,
 `sp.quit/dispose/stop/loadImage`, `sp.beginFrame/sp.endFrame`,
 `graphics.clear/setColor/setBackgroundColor/getColor/getBackgroundColor/rectangle/line/point/points/circle/ellipse/arc/polygon/print/printf/push/pop/origin/translate/rotate/scale/shear/setLineWidth/getLineWidth/setLineStyle/getLineStyle/setScissor/clearScissor/getScissor/draw/refresh`,
 plus `newFont/setFont/getFont`, `getDimensions/getWidth/getHeight`, timer (`getTime/getDelta/getFPS`),
@@ -154,19 +153,15 @@ Deliberate limits:
 ## Compile-time checking
 
 `require('space', sp)` is the supported entry point and is checked: arity and
-member existence are both enforced. That works because `libs/space.co` is a
-**forwarding layer** — one `rel` per method, delegating to `space_xpce`, behind
-a nested `export` table that mirrors `space_xpce`'s own shape.
+member existence are both enforced. That works because `libs/space.co` is one
+`rel` per method behind a nested `export` table that mirrors the shape of the
+raw XPCE table.
 
-It has to be a forwarding layer, because `export` of a `require`d alias records
-nothing in the interface and `export({member = sp.member})` records a bare
-field with no parameters. Both compiler gaps are written up in
-`compiler_issue.txt`. `misc/` has no `space.cif`, so the apps there are still
-compiled unchecked; copy `libs/space.cif` and `libs/space_xpce.cif` beside a
-program to check it.
+`misc/` has no `space.cif`, so the apps there are still compiled unchecked;
+copy `libs/space.cif` beside a program to check it.
 
-Adding a method to `space_xpce.co` means adding a forwarder to `space.co` too,
-or it stays invisible to anyone requiring `'space'`.
+Adding a method means adding it to the `export({...})` table at the bottom of
+`space.co` as well, or it stays invisible to anyone requiring `'space'`.
 
 The user-facing spec is `XPCE_SIMPLE_LIBRARY.md`.
 

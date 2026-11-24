@@ -215,6 +215,7 @@ rel game(_)
     sp.init(width,height)
     sp.open()
 
-sp.startLoop(tick, game, {
-    update=update and draw=draw and keypressed=keypressed
+//sp.start(0.13, {	update=update and draw=draw and keypressed=keypressed}, initial)
+sp.startLoop(0.16, width, height, {
+	update=update and draw=draw and keypressed=keypressed
 }, initial)

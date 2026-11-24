@@ -2,7 +2,7 @@
 
 ## Starting an application
 
-Import the Space facade and set the logical canvas size before starting:
+Import the Space library and start the loop:
 
 ```cosmos
 require('space', sp)
@@ -25,9 +25,20 @@ sp.start(16,{update=update and draw=draw},initial)
 
 `sp.start(milliseconds,callbacks,state)` uses a fixed update interval in
 milliseconds. `sp.startCanvas(fps,callbacks,state)` is the FPS convenience
-form. Rendering is scheduled with `requestAnimationFrame`.
+form.
 
-`sp.startLoop(seconds,game,callbacks,state)` is the `xp.main_loop/1` shape:
+**`sp.init` is optional.** `sp.start` opens the window itself, at 640x480
+unless `sp.init(width,height)` was called first with another size. So the
+shortest program that draws something is:
+
+```cosmos
+require('space', sp)
+
+sp.start(16,{update=update and draw=draw},initial)
+```
+
+`sp.startLoop(seconds,width,height,callbacks,state)` starts a sized canvas and
+owns the game relation internally:
 the `game(_)` relation opens the window itself (`sp.init` + `sp.open`) and the
 loop dispatches until it is closed. The interval is in seconds here.
 
@@ -36,7 +47,7 @@ rel game(_)
     sp.init(width,height)
     sp.open()
 
-sp.startLoop(0.016,game,{update=update and draw=draw},initial)
+sp.startLoop(0.016,640,480,{update=update and draw=draw},initial)
 ```
 
 Version 2 update callbacks receive elapsed step time:

@@ -10,9 +10,29 @@ rel p(start x, x) next x=2;
 
 width = getnil(callbacks.width,640)
 
-//issues
+
+tl support:
+- p(start x, x)
+- next o=o.p(...) for obj?
+
+-- issues --
+
 .\cosmos -l .\xpce\board.co --xpce
 Parse error at 38:4: Unexpected token (expected NEWLINE)
+
+fruits = ["apple", "banana", "cherry"]
+print("Fruits:"+fruits)
+//addition for arbitrary string concat - left-to-right addition?
+
+-- features --
+
+: try(A) catch(error) print(error)
+native try-catch?
+
+functor(Type, File) //define type?
+File is Type
+
+class(File, {})
 
 //
 check objs
@@ -24,10 +44,9 @@ add syntax | t[i]:i
 0.87
 --profile changes in commit
 
-native try-catch?
-
 table/string addition? this2=this+{'x'=x and 'y'=y}
 
+===
 //Full floating normalization is viable with CLP(R)—SWI itself turns {X=1} into 1.0—but it is not free. Every runtime boundary that produces counters, sizes, iterator status, or host indices must normalize deliberately, while host predicates such as sub_string/5, nth0/3, and random_between/3 still require temporary integers. Tic-tac-toe now runs, but incorrectly declares “X won!” on the empty board, so I’m tracing that separately from representation policy.
 >Whole-number normalization should mean 0 → 0.0, ... An all-real Cosmos numeric domain fits CLP(R), which itself returns integral solutions such as 1.0.
 >Keep int(...) as an explicit host-integer conversion.
@@ -40,23 +59,21 @@ Tables are different: table[0.9] retains 0.9 as the actual key. Thus lists/strin
 The clean choices are:
 - Require integer-valued floats at index/boundary APIs, rejecting 0.9; or
 - Explicitly specify floor semantics.
+===
 
-test nth0(int(x))
+: floor(2.9) => 2.0, int(2.9) => 2
 
 rel close(File f) //File f...defines type?
 
 //functor(_, File)
 Compile error at 1:1: Unknown functor subtype: File
 
+
 :- op(1200, xfx, :->).
 :- op(1200, xfx, :<-).
 ?
 
-* **`l[i]` is a table read.**  It is `cosmos_get/3`, and on a plain list it
-  answers something else.  Lists are read with `lst_get/3` and characters with
-  `string.at/3`.
-check
-* **No consecutive `_` parameters** in a relation head - the compiler shortens
+ **No consecutive `_` parameters** in a relation head - the compiler shortens
   that clause by one parameter.
 * **The last parameter of a relation is its result.**  `rel f(a, out)` answers
   through `out`. => IR error on rel f(a, [])

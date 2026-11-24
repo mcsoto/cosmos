@@ -46,6 +46,13 @@ installer-legacy:
 
 test: test-compiler
 
+test-folder:
+	./cosmos -l test1.co
+	./cosmos -l test2.co
+	./cosmos -l test3.co
+	./cosmos -l test4.co
+	./cosmos -l test*.co
+
 test-compiler:
 	node --test tests/compiler/compiler.test.mjs
 
@@ -63,6 +70,8 @@ clean:
 	$(RM) misc/*.cif
 	$(RM) test*.pl
 	$(RM) test*.cif
+	$(RM) demo/*.pl
+	$(RM) demo/*.cif
 	
 cleandos:
 	del test\*.pl

@@ -1,0 +1,48 @@
+-- Simple Cosmos Program
+-- Run with: cosmos -l hello
+
+-- Variables and print
+name="World"
+print("Hello, " + name + "!")
+
+-- Relations (like functions)
+rel greet(person)
+    print("Welcome, " + person)
+
+rel add(a, b, result)
+    result = a + b
+
+-- Using relations
+greet("Alice")
+greet("Bob")
+
+-- Math operations
+x = 10
+y = 5
+sum = x + y
+print("Sum of " + x + " and " + y + " is: " + sum)
+
+-- Conditionals
+rel check(n)
+    if(n > 0)
+        print(n + " is positive")
+    elseif(n < 0)
+        print(n + " is negative")
+    else
+        print("zero")
+
+check(5)
+check(-3)
+check(0)
+
+-- Loops
+print("Counting:")
+for(i in math.range(1, 5))
+    print(i)
+
+-- Lists
+fruits = ["apple", "banana", "cherry"]
+print("Fruits:")
+print(fruits)
+
+print("Done!")

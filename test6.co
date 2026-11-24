@@ -25,10 +25,9 @@ require('space',sp)
 // ---- rendering ----
 
 void draw(s)
-	true
-    //g = sp.graphics
-    //g.clear('#12121c')
-    //g.rectangle('fill', 0, 0, 50, 50)
+	g = sp.graphics
+    g.clear('#12121c')
+    g.rectangle('fill', 0, 0, 50, 50)
     
 void update(dt,s,s1)
     s1=s
@@ -44,5 +43,14 @@ print(2)
 
 g = sp.graphics
 //g.setColor('#5ee7a0') and g.rectangle('fill', 0, 0, 50, 50)
-sp.init(640, 480)
-sp.startLoop(16, {update=update and draw=draw}, {x=280 and y=215})
+rel init_(x)
+    sp.init(width,height)
+    sp.open()
+
+sp.start(16, 640, 480, {update=update and draw=draw}, {x=280 and y=215})
+/*	
+rel game(_)
+	sp.init(640, 480)
+    sp.open()
+*/
+//sp.startLoop(16, game, {update=update and draw=draw}, {x=280 and y=215})

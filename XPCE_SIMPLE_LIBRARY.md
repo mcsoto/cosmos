@@ -6,11 +6,11 @@ A native desktop canvas for Cosmos, backed by SWI-Prolog's XPCE toolkit
 in the loop.
 
 - **Library source:** `libs/space.co` — the module you `require('space', sp)`
-- **Implementation:** `libs/space_xpce.co` (Cosmos wrapper) over
-  `libs/space_xpce_prolog.pl` (raw Prolog/XPCE)
-- **Compiled artifacts:** `libs/space.pl` + `libs/space.cif`,
-  `libs/space_xpce.pl` + `libs/space_xpce.cif` (checked in; regenerate after
-  editing either `.co`)
+- **Implementation:** the same file. One `rel` per method, each calling the
+  matching `pl::space_xpce_*` predicate in `libs/space_xpce_prolog.pl` (raw
+  Prolog/XPCE). There is no second wrapper layer.
+- **Compiled artifacts:** `libs/space.pl` + `libs/space.cif` (checked in;
+  regenerate after editing `libs/space.co`)
 - **Backend internals and XPCE quirks:** `XPCE_BACKEND.md`
 - **Worked example:** `misc/moving_rect.co`
 
@@ -36,7 +36,6 @@ Nothing to install — the library is source in this repository. Build it once:
 
 ```powershell
 swipl -q -s compiler/platform/cli.pl -- libs/space.co libs/space.pl space
-swipl -q -s compiler/platform/cli.pl -- libs/space_xpce.co libs/space_xpce.pl space_xpce
 ```
 
 Each command writes a `.pl` and a `.cif` interface sidecar. The `.cif` is what
@@ -78,12 +77,15 @@ shape.
 ## 4. The loop model
 
 ```
-sp.init(width, height)                    size the window (created on start)
+sp.init(width, height)                    optional: size the window (created on start)
 sp.start(intervalMs, callbacks, state)     fixed interval, in milliseconds
 sp.startCanvas(fps, callbacks, state)      fixed frame rate, in frames/second
-sp.startLoop(seconds, game, callbacks, s)  fixed interval, in seconds, with
-                                          a game relation that opens the window
+sp.startLoop(seconds, width, height, cb, s)  fixed interval, in seconds, with a
+                                          canvas of its own size
 ```
+
+`sp.init` is **optional**: `sp.start` opens the window itself, at 640x480 unless
+`sp.init` was called first with another size.
 
 `sp.startLoop` is the `xp.main_loop/1` shape: the program owns the window.
 The `game` relation runs inside the loop's own goal — the loop only dispatches
@@ -157,10 +159,10 @@ is the mouse.
 
 | Call | Notes |
 | --- | --- |
-| `sp.init(width, height)` | Size in pixels. The window is created on `start`, or by `sp.open()` inside a `startLoop` game relation; it is resized if one already exists. |
+| `sp.init(width, height)` | Optional. Size in pixels. The window is created on `start` at this size, or at 640x480 if `init` was not called; it is resized if one already exists. |
 | `sp.open()` | Create the window. Only needed by the `startLoop` shape, from inside the game relation. |
-| `sp.start(intervalMs, callbacks, state)` | Fixed-interval loop. |
-| `sp.startLoop(seconds, game, callbacks, state)` | Fixed-interval loop whose `game(_)` relation opens the window; interval in seconds. |
+| `sp.start(intervalMs, callbacks, state)` | Fixed-interval loop, in milliseconds. Opens the window. |
+| `sp.startLoop(seconds, width, height, callbacks, state)` | Fixed-interval loop with an internally opened canvas; interval in seconds. |
 | `sp.startCanvas(fps, callbacks, state)` | Fixed-fps loop; `intervalMs = 1000/fps`. |
 | `sp.quit()` | End the process. Same as closing the window. |
 | `sp.dispose()` | Currently just another name for `quit`. |
@@ -431,26 +433,22 @@ as requiring `space_xpce` directly:
 
 Checking only happens when the interface sidecar is reachable, and the compiler
 looks for `<name>.cif` **next to the file being compiled**. `misc/` has no
-`space.cif`, so the apps there are not checked. Copy `libs/space.cif` and
-`libs/space_xpce.cif` beside a program to check it:
+`space.cif`, so the apps there are not checked. Copy `libs/space.cif` beside a
+program to check it:
 
 ```powershell
-Copy-Item libs\space.cif, libs\space_xpce.cif <your-dir>\
+Copy-Item libs\space.cif <your-dir>\
 ```
 
 Arity and member existence are what get enforced. **No parameter in the API
-carries a type annotation**, so argument types are not checked today. Annotate
-`space.co` and `space_xpce.co` together or neither, or the two entry points
-will disagree about what compiles.
+carries a type annotation**, so argument types are not checked today.
 
-`libs/space.co` is a forwarding layer over `libs/space_xpce.co` because
-re-exporting a `require`d module directly does not work — the compiler records
-no members for it. See `compiler_issue.txt`. **If you add a method to
-`space_xpce.co`, add a matching forwarder to `space.co`**, or it stays invisible
-to anyone requiring `'space'`.
+`libs/space.co` is the whole library: one `rel` per method, each calling the
+matching `pl::space_xpce_*` predicate. **If you add a method, add it to the
+`export({...})` table at the bottom of the file**, or it stays invisible to
+anyone requiring `'space'`.
 
-The forwarder also has to be listed in the `export({...})` table at the bottom of
-`space.co`. A relation that is missing there still compiles and appears in
+A relation that is missing from the export table still compiles and appears in
 `space.pl`, but `sp.<name>` is not a member at runtime and the *whole* program
 fails with only `CosmosError: Program didn't return successfully` — there is no
 compile-time warning. (That is what happened to `sp.open` and `sp.startLoop`.)

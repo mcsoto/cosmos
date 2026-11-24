@@ -1,7 +1,7 @@
 
 // Advance the simulation. dt is seconds since the previous frame; this demo
 // moves a fixed step per tick to match ui2.pl, so dt is unused.
-require('space2', sp)
+require('space', sp)
 require('logic', logic)
 
 /*

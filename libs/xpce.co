@@ -1,6 +1,6 @@
 // Pure XPCE bridge: use SWI-Prolog's XPCE GUI toolkit normally from Cosmos.
 //
-// This is NOT Space (libs/space_xpce.co): no canvas, no game loop, no
+// This is NOT Space (libs/space.co): no canvas, no game loop, no
 // drawing primitives -- just XPCE objects, messages and callbacks.  You
 // create windows, boxes, buttons and text, arrange them with XPCE's own
 // layout (dialog appends, picture display), and hand Cosmos relations to

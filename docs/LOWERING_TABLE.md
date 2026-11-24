@@ -35,7 +35,6 @@ deliberately revised; complexity elsewhere does not silently redefine a row.
 | `X = F(A)` where `F` resolves to a value | closure expression call | `call_cl(F, [A, T]), X = T` |
 | `item in collection` | membership | `has_(collection, item)` |
 | `c::p(A)` / `pl::p(A)` | host call | `p(A)` |
-| `X = js::name` | JavaScript host root | `cosmos_host_root("js", "name", X)` |
 | `X = Host.key` / `Host[key]` | host property read | `cosmos_get(Host, Key, X)` |
 | `X = Host.method(A)` | host method call | `cosmos_method_value(Host, "method", [A], X)` |
 | `Host.key = V` | host property update | `cosmos_set_or_unify(Host, "key", V)` |

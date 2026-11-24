@@ -1,5 +1,9 @@
 // Space - graphics API for Cosmos (native XPCE backend).
 //
+// One library, one implementation.  Every method below calls the matching
+// pl::space_xpce_* predicate in libs/space_xpce_prolog.pl; there is no second
+// .co layer in between.
+//
 // The browser/JS backend is disabled for now:
 //   space=js::space
 //   space.canvas=js::canvas
@@ -7,198 +11,224 @@
 //
 // Native programs use the XPCE implementation instead.
 //
-// This module is a forwarding layer over libs/space_xpce.co. Re-exporting the
-// required module on its own does not work: `require('space_xpce', sp)` plus
-// `export(sp)` leaves the interface with no members at all, because an
-// `export` of a require-bound name records neither a callable nor a field
-// (see compiler_issue.txt). The relations below restore the surface so
-// `require('space', sp)` gives consumers the same checking as a direct
-// `require('space_xpce', sp)`.
+// The backend talks to XPCE 10.0.0.  Two of its features matter most here:
 //
-// Two rules keep this honest:
-//   1. Signatures mirror libs/space_xpce.co exactly, including the parameter
-//      that carries the result last. That last-parameter rule is what lets
-//      `setFont(newFont(24,'sans','normal'))` work in value position.
-//   2. No parameter is annotated here. The Space API declares no types, so
-//      adding them would make this entry point stricter than space_xpce and
-//      reject programs that work today. Annotate both files together, or
-//      neither.
+//   * the keyboard INPUT DEVICE (@keyboard_device), which answers whether a
+//     key is held down right now.  That is what keyboard.isDown/1 polls, so the
+//     answer comes from the hardware rather than from the events, and a key
+//     that was pressed while another window had the focus does not stay
+//     stuck "down" for ever.
 //
-// A method added to space_xpce.co must be added here as well, or it stays
-// invisible to anyone requiring 'space'.
+//   * the key RELEASE event, which XPCE delivers as an event whose id is the
+//     atom key_up.  It arrives as a "keyup" in the event queue, next to the
+//     "keydown" that matches it.
+//
+// The window
+// ----------
+//
+// init/2 is OPTIONAL.  start/3 opens the window itself, at 640x480 unless
+// init/2 was called first with another size:
+//
+//     sp.start(16, {update=update and draw=draw}, state)         %  640x480
+//
+//     sp.init(672, 522)
+//     sp.start(16, {update=update and draw=draw}, state)         %  672x522
+//
+// The interval of start/3 is in MILLISECONDS, which is what every program in
+// the tree already assumes (16 ms is about sixty frames a second).  The
+// interval of startLoop/5 is in SECONDS, like the XPCE timer, and
+// startFps/3 takes frames per second.
 //
 // The rgb(...) colour functor is exported from here, so a program that
 // requires 'space' can write setColor(rgb(255,0,0)) without declaring the
-// functor itself.  A Cosmos functor crosses the pl:: bridge as a term
-// named fc_<name>, so the backend receives fc_rgb(255,0,0) and accepts it
-// wherever a colour is expected: setColor, clear and setBackgroundColor.
+// functor itself.  A Cosmos functor crosses the pl:: bridge as a term named
+// fc_<name>, so the backend receives fc_rgb(255,0,0) and accepts it wherever
+// a colour is expected: setColor, clear and setBackgroundColor.
 functor(rgb, Functor Number Number Number)
-
-require('space_xpce', xpce)
 
 // ---- Window lifecycle ----
 
+// The size of the window.  Calling this is optional: start/3 opens the
+// window at 640x480 when it was not called first.
 rel init(width, height)
-    xpce.init(width, height)
+    pl::space_xpce_init(_, int(width), int(height))
 
-// Open the canvas ahead of the loop.  startLoop already does this from
-// inside its boot goal; a program that drives its own loop can call it
+// Open the canvas ahead of the loop.  startLoop/5 already does this from
+// inside its game relation; a program that drives its own loop can call it
 // directly first.
 rel open()
-    xpce.open()
+    pl::space_xpce_open(_)
 
-rel start(intervalMs, callbacks, initialState)
-    xpce.start(intervalMs, callbacks, initialState)
-
-// Start the game loop.  The GAME relation opens the window; the loop then
-// dispatches until that window is closed.  The interval is in SECONDS here,
-// like the XPCE timer; start/3 takes milliseconds.
+// Start the game loop with an explicit canvas size.  The generated GAME
+// relation initializes and opens the window; the XPCE implementation still
+// receives its canonical four-argument form.  The interval is in SECONDS.
 //
 //     rel game(_)
 //         sp.init(640, 480)
 //         sp.open()
 //
-//     sp.startLoop(0.016, game, {update=update and draw=draw}, state)
-rel startLoop(interval, game, callbacks, initialState)
-    xpce.startLoop(interval, game, callbacks, initialState)
+//     sp.startLoop(0.016, 640, 480, {update=update and draw=draw}, state)
+rel startLoop(interval, width, height, callbacks, initialState)
+    game = rel (_)
+        pl::space_xpce_init(_, int(width), int(height))
+        pl::space_xpce_open(_)
+    pl::space_xpce_start_loop_game(_, interval, game, callbacks, initialState)
 
-rel startCanvas(fps, callbacks, initialState)
-    xpce.startCanvas(fps, callbacks, initialState)
+// Start the game loop.  The interval is in milliseconds.  The window is
+// opened here, at the size init/2 asked for, or at 640x480 if init/2 was
+// not called.
+//
+//     sp.start(16, {update=update and draw=draw}, state)
+rel start(intervalMs, callbacks, initialState)
+	startLoop(interval, width, height, callbacks, initialState)
+
+// Start with frames per second; the size comes from init/2, or 640x480.
+rel startFps(fps, callbacks, initialState)
+    pl::space_xpce_start_canvas(_, fps, callbacks, initialState)
 
 rel quit()
-    xpce.quit()
+    pl::space_xpce_quit(_)
 
 rel dispose()
-    xpce.dispose()
+    pl::space_xpce_dispose(_)
 
 // End the program the way quit does.
 rel stop()
-    xpce.stop()
+    pl::space_xpce_stop(_)
 
 // Frame markers.  XPCE presents every drawing call at once, so these have
 // nothing to do.
 rel beginFrame()
-    xpce.beginFrame()
+    pl::space_xpce_begin_frame(_)
 
 rel endFrame()
-    xpce.endFrame()
+    pl::space_xpce_end_frame(_)
 
 rel loadImage(source, name)
-    xpce.loadImage(source, name)
+    pl::space_xpce_load_image(_, source, name)
 
 // ---- Graphics ----
 
 rel setBackgroundColor(color)
-    xpce.graphics.setBackgroundColor(color)
+    pl::space_xpce_set_background_color(_, color)
 
 rel getBackgroundColor(color)
-    xpce.graphics.getBackgroundColor(color)
+    pl::space_xpce_get_background_color(_, color)
 
 rel setColor(color)
-    xpce.graphics.setColor(color)
+    pl::space_xpce_set_color(_, color)
 
 rel getColor(color)
-    xpce.graphics.getColor(color)
+    pl::space_xpce_get_color(_, color)
 
 rel clear(color)
-    xpce.graphics.clear(color)
+    pl::space_xpce_clear(_, color)
 
 rel rectangle(mode, x, y, width, height)
-    xpce.graphics.rectangle(mode, x, y, width, height)
+    pl::space_xpce_rectangle(_, mode, int(x), int(y), int(width), int(height))
 
 rel line(points)
-    xpce.graphics.line(points)
+    pl::space_xpce_line(_, points)
 
 rel point(x, y)
-    xpce.graphics.point(x, y)
+    pl::space_xpce_point(_, int(x), int(y))
 
 rel points(points)
-    xpce.graphics.points(points)
+    pl::space_xpce_points(_, points)
 
 rel circle(mode, x, y, radius)
-    xpce.graphics.circle(mode, x, y, radius)
+    pl::space_xpce_circle(_, mode, int(x), int(y), int(radius))
 
 rel ellipse(mode, x, y, radiusX, radiusY)
-    xpce.graphics.ellipse(mode, x, y, radiusX, radiusY)
+    pl::space_xpce_ellipse(_, mode, int(x), int(y), int(radiusX), int(radiusY))
 
 rel arc(mode, arcType, x, y, radius, angle1, angle2)
-    xpce.graphics.arc(mode, arcType, x, y, radius, angle1, angle2)
+    pl::space_xpce_arc(_, mode, arcType, int(x), int(y), int(radius), angle1, angle2)
 
 rel polygon(mode, points)
-    xpce.graphics.polygon(mode, points)
+    pl::space_xpce_polygon(_, mode, points)
 
 rel print(text, x, y)
-    xpce.graphics.print(text, x, y)
+    pl::space_xpce_print(_, text, int(x), int(y))
 
 rel printf(text, x, y, width, align)
-    xpce.graphics.printf(text, x, y, width, align)
+    pl::space_xpce_printf(_, text, int(x), int(y), width, align)
 
-// Result last, so newFont(...) also works nested in value position.
+// Font handle: last param is the out value, so newFont(...) also works
+// nested in value position (e.g. setFont(newFont(...))).
 rel newFont(size, family, style, font)
-    xpce.graphics.newFont(size, family, style, font)
+    font = {size=size and family=family and style=style}
 
 rel setFont(font)
-    xpce.graphics.setFont(font)
+    pl::space_xpce_set_font(_, font.size, font.family, font.style)
 
 rel getFont(font)
-    xpce.graphics.getFont(font)
+    pl::space_xpce_get_font(_, size, family, style)
+    font = {size=size and family=family and style=style}
 
+// Dimensions.  These are the size of the window as it actually is.
 rel getDimensions(size)
-    xpce.graphics.getDimensions(size)
+    pl::space_xpce_get_dimensions(_, width, height)
+    size = {width=width and height=height}
 
 rel getWidth(w)
-    xpce.graphics.getWidth(w)
+    pl::space_xpce_get_width(_, w)
 
 rel getHeight(h)
-    xpce.graphics.getHeight(h)
+    pl::space_xpce_get_height(_, h)
 
+// Transform stack
 rel push()
-    xpce.graphics.push()
+    pl::space_xpce_push(_)
 
 rel pop()
-    xpce.graphics.pop()
+    pl::space_xpce_pop(_)
 
 rel origin()
-    xpce.graphics.origin()
+    pl::space_xpce_origin(_)
 
 rel translate(x, y)
-    xpce.graphics.translate(x, y)
+    pl::space_xpce_translate(_, int(x), int(y))
 
 rel rotate(angle)
-    xpce.graphics.rotate(angle)
+    pl::space_xpce_rotate(_, angle)
 
 rel scale(x, y)
-    xpce.graphics.scale(x, y)
+    pl::space_xpce_scale(_, x, y)
 
 rel shear(x, y)
-    xpce.graphics.shear(x, y)
+    pl::space_xpce_shear(_, x, y)
 
+// Line style
 rel setLineWidth(width)
-    xpce.graphics.setLineWidth(width)
+    pl::space_xpce_set_line_width(_, width)
 
 rel getLineWidth(w)
-    xpce.graphics.getLineWidth(w)
+    pl::space_xpce_get_line_width(_, w)
 
 rel setLineStyle(style)
-    xpce.graphics.setLineStyle(style)
+    pl::space_xpce_set_line_style(_, style)
 
 rel getLineStyle(style)
-    xpce.graphics.getLineStyle(style)
+    pl::space_xpce_get_line_style(_, style)
 
+// Scissor/clipping (recorded; use clearScissor() to reset)
 rel setScissor(x, y, width, height)
-    xpce.graphics.setScissor(x, y, width, height)
+    pl::space_xpce_set_scissor(_, int(x), int(y), int(width), int(height))
 
 rel clearScissor()
-    xpce.graphics.clearScissor()
+    pl::space_xpce_clear_scissor(_)
 
 rel getScissor(scissor)
-    xpce.graphics.getScissor(scissor)
+    pl::space_xpce_get_scissor(_, x, y, width, height)
+    scissor = {x=x and y=y and width=width and height=height}
 
+// Images
 rel draw(image, x, y)
-    xpce.graphics.draw(image, x, y)
+    pl::space_xpce_draw_image(_, image, int(x), int(y))
 
 rel refresh()
-    xpce.graphics.refresh()
+    true  // XPCE renders immediately
 
 // ---- Input ----
 //
@@ -206,37 +236,58 @@ rel refresh()
 // keyboard under sp.keyboard and the mouse under sp.mouse.  The combined
 // sp.input carries both: isDown/1 there is the keyboard, isMouseDown/1 and
 // buttonDown/1 are the mouse.
+//
+// The key names are the lowercase Love2D ones ('left', 'return', 'space',
+// 'f1', ...).  The DOM aliases ('arrowleft', ...) are accepted as well.
+//
+// The modifier keys are named the way XPCE names them: 'shift', 'ctrl',
+// 'alt' and 'gui' ('control' and 'meta' are accepted for the same keys).
+// XPCE does not deliver events for the modifier keys, so they are found
+// through the keyboard device and turned into ordinary key events; a
+// modifier therefore also shows up as a keydown/keyup event whose key is
+// 'shift', 'ctrl', 'alt' or 'gui'.
 
+// Succeeds while the key is held down.
 rel isDown(key)
-    xpce.input.isDown(key)
+    pl::space_xpce_keyboard_is_down(_, key, down)
+    down = 1
 
+// Succeeds while the mouse button is held down.  The buttons are numbered
+// the way the Space API numbers them: 1 left, 2 right, 3 middle.  The names
+// 'left', 'right' and 'middle' are accepted too.
 rel isMouseDown(button)
-    xpce.input.isMouseDown(button)
+    pl::space_xpce_mouse_is_down(_, button, down)
+    down = 1
 
+// The position of the pointer, in canvas pixels.
 rel getX(x)
-    xpce.input.getX(x)
+    pl::space_xpce_mouse_get_position(_, x, _)
 
 rel getY(y)
-    xpce.input.getY(y)
+    pl::space_xpce_mouse_get_position(_, _, y)
 
 rel getPosition(pos)
-    xpce.input.getPosition(pos)
+    pl::space_xpce_mouse_get_position(_, x, y)
+    pos = {x=x and y=y}
 
+// The Love2D name of the same thing.
 rel buttonDown(button)
-    xpce.input.buttonDown(button)
+    pl::space_xpce_mouse_is_down(_, button, down)
+    down = 1
 
 // ---- Timer ----
 
 rel getTime(time)
-    xpce.timer.getTime(time)
+    pl::space_xpce_get_time(_, time)
 
 rel getDelta(delta)
-    xpce.timer.getDelta(delta)
+    pl::space_xpce_get_delta(_, delta)
 
 rel getFPS(fps)
-    xpce.timer.getFPS(fps)
+    pl::space_xpce_get_fps(_, fps)
 
 // ---- Events (PyGame-style queue) ----
+//
 // get/1 drains everything XPCE delivered since the last call.  getType/2
 // drains only one kind and leaves the other kinds queued.  peek/1 does not
 // drain, and is what the frame tick uses to fire callbacks; a polling
@@ -249,43 +300,65 @@ rel getFPS(fps)
 // size/1 how many events are waiting in all.
 //
 // The event types are: mousemotion, mousedown, mouseup, mousewheel,
-// keydown, keyup, textinput, focus, blur and resize.
+// keydown, keyup, textinput, focus, blur and resize.  Their fields:
 //
-// The modifier keys (shift, ctrl, alt and gui) show up as ordinary
-// keydown/keyup events, because XPCE does not deliver events for them.
+//   mousemotion  posx posy x y dx dy button clicks mod
+//   mousedown    + the above
+//   mouseup      + the above
+//   mousewheel   + wheel
+//   keydown      key char mod
+//   keyup        key mod          the release of a key
+//   textinput    text             the character a key press produced
+//   focus        the window gained the keyboard focus
+//   blur         the window lost it
+//   resize       width height
+//
+// The modifier keys (shift, ctrl, alt and gui) show up as ordinary keydown
+// and keyup events, because XPCE does not deliver events for them.
 
 rel getEvents(events)
-    xpce.event.get(events)
+    pl::space_xpce_event_get(_, events)
 
 rel getEventsOf(type, events)
-    xpce.event.getType(type, events)
+    pl::space_xpce_event_get(_, type, events)
 
+// Non-draining peek, used by the frame tick to fire callbacks.
 rel peekEvents(events)
-    xpce.event.peek(events)
+    pl::space_xpce_events_pending(_, events)
 
+// Throw the pending events away without handing them over.
 rel clearEvents()
-    xpce.event.clear()
+    pl::space_xpce_event_clear(_)
 
+// Throw the pending events of one type away; the rest stay queued.
 rel clearEventsOf(type)
-    xpce.event.clearType(type)
+    pl::space_xpce_event_clear_type(_, type)
 
+// Is there a pending event of this type?  The answer is 1 or 0.
 rel hasEvent(type, found)
-    xpce.event.has(type, found)
+    pl::space_xpce_event_has(_, type, found)
 
+// How many pending events of this type?
 rel countEvents(type, n)
-    xpce.event.count(type, n)
+    pl::space_xpce_event_count(_, type, n)
 
+// How many pending events in all?
 rel eventCount(n)
-    xpce.event.size(n)
+    pl::space_xpce_event_size(_, n)
 
-// The nested tables mirror the shape of space_xpce's own export, so consumer
-// call sites are unchanged: sp.init, sp.graphics.clear, sp.keyboard.isDown.
+// ---- The exported table ----
+//
+// The nested tables mirror the shape of the raw XPCE table, so consumer call
+// sites are unchanged: sp.init, sp.graphics.clear, sp.keyboard.isDown.
+
 export({
     init = init,
     open = open,
     start = start,
     startLoop = startLoop,
-    startCanvas = startCanvas,
+    startFps = startFps,
+	rel start_(intervalMs, callbacks, initialState)
+		startLoop(intervalMs, 640, 480, callbacks, initialState)//pl::space_xpce_start(_, int(intervalMs), callbacks, initialState)
     quit = quit,
     dispose = dispose,
     stop = stop,

@@ -1,3 +1,5 @@
+## deprecated
+
 # Meta Syntax Templates
 
 `meta` declares a compile-time syntax template. Parameters use syntax

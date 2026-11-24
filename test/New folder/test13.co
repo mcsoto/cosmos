@@ -1,15 +1,4 @@
 //testing obj
-/*
-rel require(i,i2)
-	c::require(i, i2)
-
-rel print(i)
-	c::print(i)
-
-functor(Cons, Functor)
-functor(Tuple, Functor)
-*/
-//require('table5.bc', table)
 
 //print(table)
 table.new(t)
@@ -128,51 +117,3 @@ false
 rel p(c)
 	letter(c)
 
-
-rel p(c)
-	print(c)
-	
-rel p(c)
-	if(false)
-		j=i+1
-	elseif(letter(c))
-		//a=1
-		case
-			false
-		case
-			false
-	else
-		a=2
-	
-p('a')
-p('S')*/
-/*
-rel eq(i,i2)
-	i=2
-
-rel p(x)
-	print(x)
-	p(x+1)
-	
-p(1)
-
-letter('a')
-
-c::coll()
-
-string.at('\t',0,c)
-string.size('a\tb',n)
-print(n)
-string.size('a\nb',n2)
-print(n2)
-
-c::coll()
-
-c::concat('a','bc',s)
-
-
-s='a\tb'
-print('-')
-//print('end')
-print(t)
-print(t1)*/

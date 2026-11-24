@@ -187,11 +187,11 @@ no browser, no Electron, no network in the loop.</p>
   </div>
   <div class="card">
     <h3>Implementation</h3>
-    <p><code>libs/space_xpce.co</code> (Cosmos wrapper) over <code>libs/space_xpce_prolog.pl</code> (raw Prolog/XPCE).</p>
+    <p><code>libs/space.co</code> — one <code>rel</code> per method, each calling a <code>pl::space_xpce_*</code> predicate in <code>libs/space_xpce_prolog.pl</code> (raw Prolog/XPCE). There is no second wrapper layer.</p>
   </div>
   <div class="card">
     <h3>Compiled artifacts</h3>
-    <p><code>space.pl</code> + <code>space.cif</code>, <code>space_xpce.pl</code> + <code>space_xpce.cif</code>. Checked in; regenerate after editing either <code>.co</code>.</p>
+    <p><code>space.pl</code> + <code>space.cif</code>. Checked in; regenerate after editing <code>space.co</code>.</p>
   </div>
   <div class="card">
     <h3>Worked examples</h3>
@@ -309,9 +309,13 @@ swipl -q -s test4.pl          <span class="tok-c"># options 2 and 2b</span></cod
 <section id="loop">
 <h2>The loop model</h2>
 
-<pre><code>sp.init(width, height)                 <span class="tok-c">// size the window (created on start)</span>
+<pre><code>sp.init(width, height)                 <span class="tok-c">// optional: size the window (created on start)</span>
 sp.start(intervalMs, callbacks, state)    <span class="tok-c">// fixed interval, in milliseconds</span>
 sp.startCanvas(fps, callbacks, state)     <span class="tok-c">// fixed frame rate, in frames/second</span></code><button class="copy" type="button">Copy</button></pre>
+
+<p><code>sp.init</code> is <strong>optional</strong>: <code>sp.start</code> opens the
+window itself, at 640x480 unless <code>sp.init</code> was called first with
+another size.</p>
 
 <p><code>callbacks</code> is a table with up to two <em>loop</em> entries, both
 optional:</p>
@@ -611,7 +615,7 @@ the mouse.</p>
 <table>
   <thead><tr><th scope="col">Call</th><th scope="col">Notes</th></tr></thead>
   <tbody>
-    <tr><td><code>sp.init(width, height)</code></td><td>Size in pixels. The window is created on <code>start</code>, or resized if one already exists.</td></tr>
+    <tr><td><code>sp.init(width, height)</code></td><td>Optional. Size in pixels. The window is created on <code>start</code> at this size, or at 640x480 if <code>init</code> was not called.</td></tr>
     <tr><td><code>sp.start(intervalMs, callbacks, state)</code></td><td>Fixed-interval loop.</td></tr>
     <tr><td><code>sp.startCanvas(fps, callbacks, state)</code></td><td>Fixed-fps loop; <code>intervalMs = 1000/fps</code>.</td></tr>
     <tr><td><code>sp.quit()</code></td><td>End the process. Same as closing the window.</td></tr>
@@ -772,21 +776,17 @@ compiler looks for <code>&lt;name&gt;.cif</code> <strong>next to the file being
 compiled</strong>. <code>misc/</code> has no <code>space.cif</code>, so the apps
 there are not checked. To check one:</p>
 
-<pre><code>Copy-Item libs\space.cif, libs\space_xpce.cif &lt;your-dir&gt;\</code><button class="copy" type="button">Copy</button></pre>
+<pre><code>Copy-Item libs\space.cif &lt;your-dir&gt;\</code><button class="copy" type="button">Copy</button></pre>
 
 <p>Arity and member existence are what get enforced. <strong>No parameter in the
-API carries a type annotation</strong>, so argument types are not checked today.
-Annotate <code>space.co</code> and <code>space_xpce.co</code> together or
-neither, or the two entry points will disagree about what compiles.</p>
+API carries a type annotation</strong>, so argument types are not checked today.</p>
 
 <div class="box warn">
-  <span class="tag">Keep the forwarding layer in step</span>
-  <p><code>libs/space.co</code> is a forwarding layer over
-  <code>libs/space_xpce.co</code> because re-exporting a <code>require</code>d
-  module directly does not work — the compiler records no members for it. See
-  <code>compiler_issue.txt</code>. <strong>If you add a method to
-  <code>space_xpce.co</code>, add a matching forwarder to
-  <code>space.co</code></strong>, or it stays invisible to anyone requiring
+  <span class="tag">Keep the export table in step</span>
+  <p><code>libs/space.co</code> is the whole library: one <code>rel</code> per
+  method, each calling a <code>pl::space_xpce_*</code> predicate.
+  <strong>If you add a method, add it to the <code>export({...})</code> table at
+  the bottom of the file too</strong>, or it stays invisible to anyone requiring
   <code>'space'</code>.</p>
 </div>
 </section>
@@ -883,8 +883,7 @@ neither, or the two entry points will disagree about what compiles.</p>
 <table>
   <thead><tr><th scope="col">File</th><th scope="col">Role</th></tr></thead>
   <tbody class="filemap">
-    <tr><td>libs/space.co</td><td>Public module. Forwarding layer + interface.</td></tr>
-    <tr><td>libs/space_xpce.co</td><td>Cosmos wrapper, one <code>rel</code> per method.</td></tr>
+    <tr><td>libs/space.co</td><td>Public module, and the whole Cosmos side: one <code>rel</code> per method.</td></tr>
     <tr><td>libs/space_xpce_prolog.pl</td><td>Raw Prolog/XPCE. Loaded at runtime.</td></tr>
     <tr><td>test4.co</td><td>Arrow-key example, <code>--xpce</code> header-only shape.</td></tr>
     <tr><td>xpce/input.co</td><td>The input API in one file: modifiers, callbacks, event queue.</td></tr>
