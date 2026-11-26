@@ -35,8 +35,13 @@ compiler_compile_file(Stage,Input,Output,Module) :-
     compiler(Api),
     (get_assoc("compile_unit",Api,CompileUnit)->
         get_assoc("imports",Api,Imports),once(call_cl(Imports,[Source,Names])),
-        absolute_file_name(Input,Absolute),file_directory_name(Absolute,Directory),
-        compiler_read_interfaces(Names,Directory,Pairs),list_to_assoc(Pairs,Interfaces),
+        % A dependency is resolved through the library search path at run
+        % time, so its sidecar may live in libs/ rather than beside this
+        % source.  Search the source directory first (the old rule), then the
+        % generated program's root and the library roots.
+        absolute_file_name(Input,Absolute),file_directory_name(Absolute,SourceDirectory),
+        file_directory_name(Output,OutputDirectory),
+        compiler_read_interfaces(Names,SourceDirectory,OutputDirectory,Pairs),list_to_assoc(Pairs,Interfaces),
         (once(call_cl(CompileUnit,[Source,Name,Interfaces,Unit]))->true;throw(error(compilation_failed,_))),
         get_assoc("prolog",Unit,Code),get_assoc("interface",Unit,Interface)
     ;compiler_compile(Source,Name,Code),Interface=none),
@@ -402,20 +407,75 @@ compiler_cli_options([Name|Rest], Default, _, Entry, Executable, Module, FinalEn
     compiler_cli_options(Rest, Default, Name, Entry, Executable, Module, FinalEntry, FinalExecutable).
 
 % Data-only sidecars. No consult/1, directives, or imported application execution.
-compiler_read_interfaces(Names,Directory,Pairs) :-
-    sort(Names,Unique),compiler_read_interfaces_sorted(Unique,Directory,Pairs).
+%
+% A dependency's `.cif' is not necessarily beside the importing source: the
+% module itself is resolved through the library search path, and its sidecar
+% may live in libs/ (or userlibs/).  That was the bug behind
+% `require('space', sp)` failing to import the `rgb' functor declared in
+% libs/space.co for a program in the repository root: the lookup only ever
+% opened `<source dir>/space.cif', which does not exist there, so the
+% declaration was silently absent from the schema table.
+%
+% Search, in order:
+%
+%   1. the importing source's directory (the original rule),
+%   2. the output directory (the generated program's root),
+%   3. libs/,
+%   4. userlibs/.
+%
+% The first sidecar found wins.  A missing sidecar is not fatal: hand-written
+% Prolog modules have none, and an uncompiled dependency still loads at run
+% time.  When the dependency is Cosmos source, though, its interface should
+% have been generated, so the compiler says so instead of dropping the schema
+% silently.
+compiler_read_interfaces(Names,SourceDirectory,OutputDirectory,Pairs) :-
+    sort(Names,Unique),
+    compiler_interface_dirs(SourceDirectory,OutputDirectory,Dirs),
+    compiler_read_interfaces_sorted(Unique,Dirs,Pairs).
+
+compiler_interface_dirs(SourceDirectory,OutputDirectory,Dirs) :-
+    compiler_platform(Here),
+    directory_file_path(Here,'../../libs',Libraries),
+    directory_file_path(Here,'../../userlibs',UserLibraries),
+    list_to_set([SourceDirectory,OutputDirectory,Libraries,UserLibraries],Dirs).
+
 compiler_read_interfaces_sorted([],_,[]).
-compiler_read_interfaces_sorted([Name|Names],Directory,Pairs) :-
-    string_concat(Name,".cif",Relative),directory_file_path(Directory,Relative,File),
-    (exists_file(File)->
-        setup_call_cleanup(open(File,read,Stream,[encoding(utf8)]),
+compiler_read_interfaces_sorted([Name|Names],Dirs,Pairs) :-
+    (   compiler_interface_file(Name,Dirs,File)
+    ->  setup_call_cleanup(open(File,read,Stream,[encoding(utf8)]),
             (read_term(Stream,Unit,[]),read_term(Stream,End,[])),close(Stream)),
         (End==end_of_file,ground(Unit),is_assoc(Unit),get_assoc("format",Unit,Format),number(Format),Format=:=1,
          get_assoc("schemas",Unit,Schemas),is_assoc(Schemas),get_assoc("exports",Unit,Exports),is_assoc(Exports)
         ->Pairs=[Name-Unit|Tail]
         ;throw(error(domain_error(cosmos_interface,File),_)))
-    ;Pairs=Tail),
-    compiler_read_interfaces_sorted(Names,Directory,Tail).
+    ;   compiler_interface_missing(Name,Dirs),
+        Pairs=Tail),
+    compiler_read_interfaces_sorted(Names,Dirs,Tail).
+
+% A missing interface is only worth a warning when its Cosmos source is on the
+% search path: that means the dependency was written but never compiled, so
+% imported calls are going unchecked.
+compiler_interface_missing(Name,Dirs) :-
+    (   compiler_module_source(Name,Dirs)
+    ->  format(user_error,'Warning: no interface for ~s (~s.cif); calls into it are not statically checked~n',[Name,Name])
+    ;   true
+    ).
+
+compiler_module_source(Name,Dirs) :-
+    string_concat(Name,".co",Relative),
+    compiler_interface_candidate(Dirs,Relative,_).
+
+% The first `<dir>/<Name>.cif' that exists.
+compiler_interface_file(Name,Dirs,File) :-
+    string_concat(Name,".cif",Relative),
+    compiler_interface_candidate(Dirs,Relative,File).
+
+compiler_interface_candidate([Dir|Dirs],Relative,File) :-
+    directory_file_path(Dir,Relative,Candidate),
+    (   exists_file(Candidate)
+    ->  File=Candidate
+    ;   compiler_interface_candidate(Dirs,Relative,File)
+    ).
 compiler_report(fc_ParseError(Message,[fc_Token(_,_,Line,Column)|_])) :- !,
     format(user_error,'Parse error at ~g:~g: ~s~n',[Line,Column,Message]).
 compiler_report(fc_ParseError(Message,Expected,[fc_Token(_,_,Line,Column)|_])) :- !,

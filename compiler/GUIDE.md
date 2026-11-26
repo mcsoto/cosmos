@@ -513,9 +513,11 @@ math.add(2,3,total)
 export(total)
 ```
 
-The compiler reads `arithmetic.cif` beside the importing source to check known
-exported fields, callbacks, types, and modes. At runtime, `arithmetic.pl` must
-be discoverable beside the generated consumer or on the Cosmos library path.
+The compiler finds `arithmetic.cif` through the module search path (the
+importing source's directory, the generated program's directory, `libs/`, then
+`userlibs/`) to check known exported fields, callbacks, types, and modes. At
+runtime, `arithmetic.pl` must be discoverable beside the generated consumer or
+on the Cosmos library path.
 Dependency compilation is not recursive: build dependencies first.
 
 This is stronger than 0.824: the earlier compiler performed runtime module

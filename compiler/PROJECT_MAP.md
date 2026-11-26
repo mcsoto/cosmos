@@ -70,7 +70,7 @@ Paths in this table are relative to `compiler/`. These are the primary files to 
 
 Generated programs use predicate names prefixed with the module identifier, rather than isolated SWI modules. Their exported entry is a predicate named after that identifier with one output argument. This makes namespace ownership and session cleanup important.
 
-`compile_unit` returns `{prolog, interface}`. File compilation writes `.pl` and `.cif`. Interfaces are parsed as data and checked for format/shape; imported code is not executed to obtain them. Missing sidecars are omitted, so unavailable metadata reduces static checking. Sidecar lookup is adjacent to the input source; runtime library lookup follows its own search path. Dependencies are not recursively compiled.
+`compile_unit` returns `{prolog, interface}`. File compilation writes `.pl` and `.cif`. Interfaces are parsed as data and checked for format/shape; imported code is not executed to obtain them. Missing sidecars are tolerated, so unavailable metadata reduces static checking; when a dependency's `.co` is on the search path but its `.cif` is missing, the compiler warns. Sidecar lookup follows the module search path: the importing source's directory, the generated program's directory, `libs/`, then `userlibs/`. Dependencies are not recursively compiled.
 
 `compile_query` appends an ordered `export([...])` and returns module, entry, variables, source and Prolog. Query/session compilation uses `compile`, not the file driver's interface-loading path.
 

@@ -10,7 +10,7 @@ entry points.
 ```text
 .co source text
   │
-  ├─ platform/driver.pl reads adjacent .cif dependency interfaces
+  ├─ platform/driver.pl reads .cif dependency interfaces from the module search path
   │
   ▼
 src/parser.co          tokens + indentation → Program(surface AST)
@@ -53,8 +53,9 @@ signatures, version maps, and the returned compilation unit use tables.
   and an entry predicate named for the requested module. The entry evaluates
   top-level goals and returns the final `export` value, or `[]` when absent.
 - A `.cif` is a data-only Prolog term with `format`, `module`, `schemas`,
-  `exports`, and `fields`. An importing source reads a dependency's `.cif`
-  from its own directory. Dependencies must be compiled first.
+  `exports`, and `fields`. An importing source finds a dependency's `.cif`
+  through the module search path (source directory, program root, `libs/`,
+  `userlibs/`). Dependencies must be compiled first.
 - `compile_query/4` accepts a goal fragment plus an ordered list of variable
   names. It returns a table containing the module, entry, variables, source,
   and generated Prolog.
